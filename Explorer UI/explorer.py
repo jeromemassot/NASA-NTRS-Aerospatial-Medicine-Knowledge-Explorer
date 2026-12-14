@@ -155,6 +155,8 @@ class Handler(BaseHTTPRequestHandler):
             self.post_chat(body)
         elif self.path == '/settings':
             self.post_settings(body)
+        elif self.path == '/local-models':
+            self.post_local_models(body)
         else:
             self.send_json({'error': 'Not found'}, 404)
 
@@ -217,6 +219,26 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(settings_mod.describe())
         except (ValueError, OSError) as e:
             self.send_json({'error': str(e)}, 400)
+
+    def post_local_models(self, body: dict[str, Any]) -> None:
+        """{"url": endpoint, "apiKey": optional} -> {"models": [...]}"""
+        settings_mod = self._state('settings')
+        url = body.get('url')
+        if not isinstance(url, str) or not url.strip():
+            self.send_json({'models': []})
+            return
+        try:
+            if settings_mod is not None:
+                url = settings_mod.validate_url(url.strip())
+            api_key = body.get('apiKey')
+            if not isinstance(api_key, str) or not api_key.strip():
+                api_key = settings_mod.get_optional(settings_mod.LOCAL_MODEL_API_KEY) if settings_mod else ''
+            from chatbot import list_local_models
+            self.send_json({'models': list_local_models(url, api_key.strip())})
+        except ValueError as e:
+            self.send_json({'error': str(e)}, 400)
+        except Exception as e:
+            self.send_json({'error': f'Could not list models: {e}'}, 502)
 
     def do_GET(self) -> None:
         if not self.is_local():

@@ -717,10 +717,55 @@ $('settings').onclick = async () => {
     const res = await fetch('settings.json'), d = await res.json();
     if (!res.ok) throw new Error(d.error);
     SETTINGS = d; $('setSave').disabled = false;
-    $('setFields').innerHTML = d.map((p, i) => `<label for="set${i}">${esc(p.name)}</label>` + (p.secret
-      ? `<input id="set${i}" type="password" autocomplete="new-password" placeholder="${p.isSet ? '•••••••• (leave empty to keep)' : 'not set'}">`
-      : `<input id="set${i}" type="${p.max ? 'number' : 'text'}" ${p.max ? `min="${p.min}" max="${p.max}" step="1" required` : ''} value="${esc(p.value)}">`)
-      + (p.max ? `<p class="hint">Abstracts retrieved for each chat question (${p.min} to ${p.max}).</p>` : '')).join('');
+    const hints = {
+      LOCAL_MODEL_URL: 'Optional OpenAI-compatible local endpoint (e.g. http://localhost:11434/v1). Leave empty to use Gemini on Vertex AI.',
+      LOCAL_MODEL_API_KEY: 'Optional API key if the local endpoint requires authentication.',
+      LOCAL_MODEL_NAME: 'Model served by the local endpoint (fetched automatically from the endpoint URL).',
+    };
+    const idxByName = Object.fromEntries(d.map((p, i) => [p.name, i]));
+    const fetchLocalModels = async () => {
+      const nameIdx = idxByName.LOCAL_MODEL_NAME, urlIdx = idxByName.LOCAL_MODEL_URL;
+      if (nameIdx === undefined || urlIdx === undefined) return;
+      const sel = $('set' + nameIdx), url = $('set' + urlIdx).value.trim();
+      const apiKey = idxByName.LOCAL_MODEL_API_KEY !== undefined ? $('set' + idxByName.LOCAL_MODEL_API_KEY).value.trim() : '';
+      const current = sel.value || SETTINGS[nameIdx].value;
+      if (!url) { sel.innerHTML = '<option value="">(using Gemini on Vertex AI)</option>'; sel.disabled = true; return; }
+      sel.disabled = true; sel.innerHTML = '<option value="">Loading models…</option>'; $('setMsg').textContent = '';
+      try {
+        const res = await fetch('local-models', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url, apiKey})});
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error);
+        const models = payload.models || [];
+        if (!models.length) { sel.innerHTML = '<option value="">No models returned by endpoint</option>'; return; }
+        sel.innerHTML = models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+        sel.value = models.includes(current) ? current : models[0];
+        sel.disabled = false;
+      } catch (err) {
+        sel.innerHTML = current ? `<option value="${esc(current)}">${esc(current)}</option>` : '<option value="">Unavailable</option>';
+        $('setMsg').textContent = err.message;
+      }
+    };
+    $('setFields').innerHTML = d.map((p, i) => {
+      const hint = p.max ? `Abstracts retrieved for each chat question (${p.min} to ${p.max}).` : (hints[p.name] || '');
+      let input;
+      if (p.secret) {
+        input = `<input id="set${i}" type="password" autocomplete="new-password" placeholder="${p.isSet ? '•••••••• (leave empty to keep)' : 'not set'}">`;
+      } else if (p.name === 'LOCAL_MODEL_URL') {
+        input = `<input id="set${i}" type="url" placeholder="http://localhost:11434/v1" value="${esc(p.value)}">`;
+      } else if (p.name === 'LOCAL_MODEL_NAME') {
+        const opt = p.value ? `<option value="${esc(p.value)}">${esc(p.value)}</option>` : '<option value="">(enter endpoint URL first)</option>';
+        input = `<div class="row2"><select id="set${i}">${opt}</select><button type="button" id="refreshModels" style="flex:none">Refresh</button></div>`;
+      } else {
+        input = `<input id="set${i}" type="${p.max ? 'number' : 'text'}" ${p.max ? `min="${p.min}" max="${p.max}" step="1" required` : ''} value="${esc(p.value)}">`;
+      }
+      return `<label for="set${i}">${esc(p.name)}</label>${input}${hint ? `<p class="hint">${hint}</p>` : ''}`;
+    }).join('');
+    if (idxByName.LOCAL_MODEL_NAME !== undefined) {
+      $('refreshModels').onclick = fetchLocalModels;
+      if (idxByName.LOCAL_MODEL_URL !== undefined) $('set' + idxByName.LOCAL_MODEL_URL).addEventListener('change', fetchLocalModels);
+      if (idxByName.LOCAL_MODEL_API_KEY !== undefined) $('set' + idxByName.LOCAL_MODEL_API_KEY).addEventListener('change', fetchLocalModels);
+      fetchLocalModels();
+    }
   } catch (e) { $('setMsg').textContent = e.message; }
 };
 $('setCancel').onclick = () => $('setDlg').close();

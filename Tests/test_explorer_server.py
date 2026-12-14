@@ -272,3 +272,15 @@ def test_data_json_gzip_and_etag(serve):
     etag = gz.headers['ETag']
     not_mod = request(port, 'GET', '/data.json', headers={'If-None-Match': etag})
     assert not_mod.status == 304 and not_mod.body == b''
+
+
+def test_post_local_models(serve, monkeypatch):
+    import chatbot
+    port = serve(settings=settings)
+    monkeypatch.setattr(chatbot, 'list_local_models', lambda url, key='': ['m1', 'm2'])
+    ok = post(port, '/local-models', {'url': 'http://127.0.0.1:53772'})
+    assert ok.status == 200 and json.loads(ok.body) == {'models': ['m1', 'm2']}
+    empty = post(port, '/local-models', {'url': ''})
+    assert empty.status == 200 and json.loads(empty.body) == {'models': []}
+    bad = post(port, '/local-models', {'url': 'ftp://bad'})
+    assert bad.status == 400
