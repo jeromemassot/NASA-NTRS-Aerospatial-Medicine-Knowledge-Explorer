@@ -8,12 +8,16 @@ import re
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
 ENV_PATH = Path(__file__).resolve().parent.parent / '.env'
 TOP_K = 'SEMANTIC_TOP_K'
 TOP_K_MAX = 50
+LOCAL_MODEL_URL = 'LOCAL_MODEL_URL'
+LOCAL_MODEL_API_KEY = 'LOCAL_MODEL_API_KEY'
+LOCAL_MODEL_NAME = 'LOCAL_MODEL_NAME'
 SECRET_RE = re.compile(r'KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE', re.I)
 _lock = threading.Lock()
 
@@ -23,6 +27,23 @@ def get(name: str) -> str:
     value = dotenv_values(ENV_PATH, interpolate=False).get(name) or os.environ.get(name)
     if not value:
         raise ValueError(f'{name} is not set in .env')
+    return value
+
+
+def get_optional(name: str, default: str = '') -> str:
+    """Return an optional parameter, or default when unset or empty."""
+    if not ENV_PATH.exists():
+        return os.environ.get(name) or default
+    return dotenv_values(ENV_PATH, interpolate=False).get(name) or os.environ.get(name) or default
+
+
+def validate_url(value: str) -> str:
+    """Validate an optional HTTP(S) endpoint URL."""
+    if not value:
+        return ''
+    parts = urlsplit(value)
+    if parts.scheme not in ('http', 'https') or not parts.netloc:
+        raise ValueError(f'{LOCAL_MODEL_URL} must be a valid http:// or https:// URL.')
     return value
 
 
@@ -90,6 +111,8 @@ def update(changes: dict[str, Any]) -> None:
             value = value.strip()
             if name == TOP_K:
                 value = str(parse_top_k(value))
+            elif name == LOCAL_MODEL_URL:
+                value = validate_url(value)
             line = re.compile(rf'^([ \t]*(?:export[ \t]+)?{re.escape(name)}[ \t]*)(?:=([^\r\n]*))?(?=\r?$)', re.M)
             def replace_line(m: re.Match[str], v: str = value) -> str:
                 return f'{m.group(1)}={quote(v)}{_split_comment(m.group(2) or "")}'

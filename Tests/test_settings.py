@@ -117,3 +117,16 @@ def test_update_ignores_hash_inside_quotes_when_keeping_comment(isolated):
     isolated.env.write_text('A="old # \\"hash\\"" # real comment\nB=old#literal\n')
     settings.update({'A': 'new', 'B': 'updated'})
     assert isolated.env.read_text() == 'A=new # real comment\nB=updated\n'
+
+
+def test_get_optional_and_local_model_url_validation(isolated):
+    assert settings.get_optional('LOCAL_MODEL_URL') == ''
+    assert settings.get_optional('LOCAL_MODEL_NAME', 'llama3.2') == 'llama3.2'
+    isolated.env.write_text('LOCAL_MODEL_URL=\nLOCAL_MODEL_NAME=\n')
+    settings.update({'LOCAL_MODEL_URL': 'http://localhost:11434/v1', 'LOCAL_MODEL_NAME': 'qwen2.5'})
+    assert settings.get_optional('LOCAL_MODEL_URL') == 'http://localhost:11434/v1'
+    assert settings.get_optional('LOCAL_MODEL_NAME') == 'qwen2.5'
+    settings.update({'LOCAL_MODEL_URL': ''})
+    assert settings.get_optional('LOCAL_MODEL_URL') == ''
+    with pytest.raises(ValueError, match='valid http:// or https:// URL'):
+        settings.update({'LOCAL_MODEL_URL': 'ftp://localhost:11434'})
