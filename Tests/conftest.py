@@ -80,7 +80,8 @@ def isolated(tmp_path, monkeypatch):
     env = tmp_path / '.env'
     env.write_text(ENV_TEXT, encoding='utf-8')
     monkeypatch.setattr(settings, 'ENV_PATH', env)
-    for name in ('GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'SEMANTIC_TOP_K', 'API_KEY'):
+    for name in ('GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'SEMANTIC_TOP_K', 'API_KEY',
+                 'LOCAL_MODEL_URL', 'LOCAL_MODEL_API_KEY', 'LOCAL_MODEL_NAME'):
         monkeypatch.delenv(name, raising=False)
 
     kb = tmp_path / 'NASA'

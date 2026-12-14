@@ -6,10 +6,13 @@ abstracts are retrieved and given to Gemini as context. Conversations are stored
 """
 import json
 import sqlite3
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import settings
@@ -109,8 +112,130 @@ class SessionStore:
                             (session_id, 'model', answer, json.dumps(sources, ensure_ascii=False))])
 
 
+def _models_url(base_url: str) -> str:
+    url = base_url.rstrip('/')
+    if url.endswith('/chat/completions'):
+        return url[:-len('/chat/completions')] + '/models'
+    if url.endswith('/models'):
+        return url
+    if url.endswith('/v1'):
+        return f'{url}/models'
+    return f'{url}/v1/models'
+
+
+def list_local_models(base_url: str, api_key: str = '') -> list[str]:
+    """Return model IDs served by an OpenAI-compatible (or Ollama) local endpoint."""
+    headers = {'Accept': 'application/json'}
+    if api_key:
+        headers['Authorization'] = f'Bearer {api_key}'
+    req = urllib.request.Request(_models_url(base_url), headers=headers, method='GET')
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        payload = json.loads(resp.read().decode('utf-8'))
+    items = payload.get('data') or payload.get('models') or []
+    models: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            mid = item.get('id') or item.get('name')
+            if isinstance(mid, str) and mid:
+                models.append(mid)
+    return models
+
+
+def _chat_completions_url(base_url: str) -> str:
+    url = base_url.rstrip('/')
+    if url.endswith('/chat/completions'):
+        return url
+    if url.endswith('/v1'):
+        return f'{url}/chat/completions'
+    return f'{url}/v1/chat/completions'
+
+
+def _to_openai_messages(system: str, contents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [{'role': 'system', 'content': system}]
+    for item in contents:
+        role = 'assistant' if item['role'] == 'model' else item['role']
+        text = ''.join(p.get('text', '') for p in item.get('parts', []))
+        messages.append({'role': role, 'content': text})
+    return messages
+
+
+def _stream_local(
+    endpoint: str,
+    model_name: str,
+    system: str,
+    contents: list[dict[str, Any]],
+    tool: dict[str, Any] | None = None,
+    api_key: str = '',
+) -> Iterator[Any]:
+    """Stream completions from an OpenAI-compatible local endpoint (e.g. Ollama, LM Studio)."""
+    payload: dict[str, Any] = {
+        'model': model_name,
+        'messages': _to_openai_messages(system, contents),
+        'stream': True,
+    }
+    if tool:
+        payload['tools'] = [{
+            'type': 'function',
+            'function': {
+                'name': tool['name'],
+                'description': tool['description'],
+                'parameters': tool['parameters_json_schema'],
+            },
+        }]
+    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream'}
+    if api_key:
+        headers['Authorization'] = f'Bearer {api_key}'
+    req = urllib.request.Request(
+        _chat_completions_url(endpoint),
+        data=json.dumps(payload).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    tool_name = ''
+    tool_args: list[str] = []
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        for raw_line in resp:
+            line = raw_line.decode('utf-8', errors='replace').strip()
+            if not line.startswith('data:'):
+                continue
+            data_str = line[5:].strip()
+            if data_str == '[DONE]':
+                break
+            chunk = json.loads(data_str)
+            choices = chunk.get('choices') or []
+            if not choices:
+                continue
+            delta = choices[0].get('delta') or {}
+            if delta.get('content'):
+                yield SimpleNamespace(text=delta['content'], function_calls=None)
+            for tc in delta.get('tool_calls') or []:
+                if tc.get('index', 0) != 0:
+                    continue
+                fn = tc.get('function') or {}
+                if fn.get('name'):
+                    tool_name = fn['name']
+                if fn.get('arguments'):
+                    tool_args.append(fn['arguments'])
+    if tool_name or tool_args:
+        try:
+            args = json.loads(''.join(tool_args) or '{}')
+        except ValueError:
+            args = {}
+        yield SimpleNamespace(text=None, function_calls=[SimpleNamespace(name=tool_name, args=args)])
+
+
 def stream(system: str, contents: list[dict[str, Any]], tool: dict[str, Any] | None = None) -> Iterator[Any]:
     """Yield the chunks of the model's response as it is written."""
+    local_url = settings.get_optional(settings.LOCAL_MODEL_URL)
+    if local_url:
+        api_key = settings.get_optional(settings.LOCAL_MODEL_API_KEY)
+        model_name = settings.get_optional(settings.LOCAL_MODEL_NAME)
+        if not model_name:
+            models = list_local_models(local_url, api_key)
+            if not models:
+                raise RuntimeError(f'No models returned by local endpoint: {local_url}')
+            model_name = models[0]
+        return _stream_local(local_url, model_name, system, contents, tool, api_key=api_key)
     from google.genai.types import GenerateContentConfig, ThinkingConfig, ThinkingLevel
     return get_client().models.generate_content_stream(
         model=MODEL, contents=contents,
@@ -144,13 +269,18 @@ class Chatbot:
         pieces: list[str] = []
         sources: list[dict[str, Any]] = []
         query: str | None = None
-        for chunk in stream(INTENT_PROMPT, conversation + [content('user', question)], SEARCH_TOOL):
-            if chunk.function_calls:
-                query = (chunk.function_calls[0].args or {}).get('query') or question
-                break
-            if chunk.text:
-                pieces.append(chunk.text)
-                yield {'text': chunk.text}
+        try:
+            for chunk in stream(INTENT_PROMPT, conversation + [content('user', question)], SEARCH_TOOL):
+                if chunk.function_calls:
+                    query = (chunk.function_calls[0].args or {}).get('query') or question
+                    break
+                if chunk.text:
+                    pieces.append(chunk.text)
+                    yield {'text': chunk.text}
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 422) or not settings.get_optional(settings.LOCAL_MODEL_URL):
+                raise
+            query = question
         if query or not ''.join(pieces).strip():  # neither a reply nor a search: search the question itself
             sources, abstracts = self.retrieve(query or question, allowed)
             yield {'sources': sources}

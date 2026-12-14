@@ -145,3 +145,91 @@ def test_indexed_document_missing_from_the_collection_is_skipped(bot):
     sources, abstracts = bot.retrieve('q', None)
     assert [s['id'] for s in sources] == [MUSCLE]
     assert BONE not in abstracts
+
+
+# ---------------- Local OpenAI-compatible model ----------------
+
+@pytest.mark.parametrize('raw, expected', [
+    ('http://localhost:11434', 'http://localhost:11434/v1/chat/completions'),
+    ('http://localhost:11434/v1/', 'http://localhost:11434/v1/chat/completions'),
+    ('http://localhost:1234/v1/chat/completions', 'http://localhost:1234/v1/chat/completions'),
+])
+def test_chat_completions_url_normalization(raw, expected):
+    assert chatbot._chat_completions_url(raw) == expected
+
+
+def test_local_model_tool_call_and_answer(bot, gemini, isolated, monkeypatch):
+    import io
+    import json
+    isolated.env.write_text(
+        isolated.env.read_text() + 'LOCAL_MODEL_URL=http://localhost:11434/v1\nLOCAL_MODEL_NAME=llama3.2\n'
+    )
+    requests = []
+    sse_replies = [
+        [
+            'data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [
+                {'index': 0, 'function': {'name': 'search_abstracts', 'arguments': '{"query":'}}]}}]}),
+            'data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [
+                {'index': 0, 'function': {'arguments': '"bone loss"}'}}]}}]}),
+            'data: [DONE]',
+        ],
+        [
+            'data: ' + json.dumps({'choices': [{'delta': {'content': 'Local '}}]}),
+            'data: ' + json.dumps({'choices': [{'delta': {'content': f'answer [{BONE}].'}}]}),
+            'data: [DONE]',
+        ],
+    ]
+
+    def fake_urlopen(req, timeout):
+        requests.append((req.full_url, json.loads(req.data.decode('utf-8'))))
+        lines = sse_replies.pop(0)
+        return io.BytesIO(('\n'.join(lines) + '\n').encode('utf-8'))
+
+    monkeypatch.setattr(chatbot.urllib.request, 'urlopen', fake_urlopen)
+    events = list(bot.ask(SID, 'Is bone lost?'))
+    assert events[0]['sources'][0]['id'] == BONE
+    assert events[1:-1] == [{'text': 'Local '}, {'text': f'answer [{BONE}].'}]
+    assert events[-1] == {'session': SID}
+    assert requests[0][0] == 'http://localhost:11434/v1/chat/completions'
+    assert requests[0][1]['model'] == 'llama3.2'
+    assert requests[0][1]['tools'][0]['function']['name'] == 'search_abstracts'
+    assert 'tools' not in requests[1][1]
+    assert gemini.calls == []
+
+
+def test_local_model_falls_back_when_tools_unsupported(bot, gemini, isolated, monkeypatch):
+    import io
+    import json
+    isolated.env.write_text(
+        isolated.env.read_text() + 'LOCAL_MODEL_URL=http://localhost:11434\nLOCAL_MODEL_API_KEY=secret-key\n'
+    )
+    seen_urls = []
+
+    def fake_urlopen(req, timeout):
+        seen_urls.append((req.full_url, req.get_header('Authorization')))
+        if req.full_url.endswith('/v1/models'):
+            return io.BytesIO(json.dumps({'data': [{'id': 'auto-model'}]}).encode('utf-8'))
+        body = json.loads(req.data.decode('utf-8'))
+        assert body['model'] == 'auto-model'
+        if 'tools' in body:
+            raise chatbot.urllib.error.HTTPError(req.full_url, 400, 'tools unsupported', None, None)
+        line = 'data: ' + json.dumps({'choices': [{'delta': {'content': f'Direct [{BONE}].'}}]})
+        return io.BytesIO((line + '\ndata: [DONE]\n').encode('utf-8'))
+
+    monkeypatch.setattr(chatbot.urllib.request, 'urlopen', fake_urlopen)
+    events = list(bot.ask(SID, 'Bone loss?'))
+    assert [e.get('text') for e in events if 'text' in e] == [f'Direct [{BONE}].']
+    assert gemini.embedded[0]['contents'] == ['Bone loss?']
+    assert all(auth == 'Bearer secret-key' for _, auth in seen_urls)
+
+
+def test_list_local_models(monkeypatch):
+    import io
+    import json
+
+    def fake_urlopen(req, timeout):
+        assert req.full_url == 'http://127.0.0.1:53772/v1/models'
+        return io.BytesIO(json.dumps({'data': [{'id': 'model-a'}, {'id': 'model-b'}]}).encode('utf-8'))
+
+    monkeypatch.setattr(chatbot.urllib.request, 'urlopen', fake_urlopen)
+    assert chatbot.list_local_models('http://127.0.0.1:53772') == ['model-a', 'model-b']
