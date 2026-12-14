@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>NASA NTRS Space Medicine Explorer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/styles.css">
+</head><body>
+<aside>
+  <h1>NASA NTRS · Space Medicine</h1>
+  <label class="h">Search</label><input id="q" type="text" placeholder="title, abstract, authors…">
+  <label class="h">Search in</label>
+  <select id="qf"><option value="all">All text</option><option value="title">Title</option><option value="abstract">Abstract</option><option value="authors">Authors</option><option value="id">Document ID</option></select>
+  <label class="h" for="kw">Keywords</label>
+  <div class="kwbox"><input id="kw" type="text" placeholder="type to find keywords…" autocomplete="off"><div class="kwsug" id="kwSug"></div></div>
+  <div class="kwsel" id="kwSel"></div>
+  <select id="kwMode" style="display:none;margin-top:6px"><option value="all">Match all keywords</option><option value="any">Match any keyword</option></select>
+  <label class="h">Author</label><input id="author" type="text" placeholder="name contains…">
+  <label class="h">Year</label><div class="row2"><input id="y0" type="number" placeholder="from"><input id="y1" type="number" placeholder="to"></div>
+  <label class="h">Subject category</label><select id="subj"><option value="">Any</option></select>
+  <label class="h">PDF</label>
+  <select id="pdf"><option value="">Any</option><option value="local">Downloaded locally</option><option value="remote">Has PDF URL</option><option value="missing">URL but not downloaded</option><option value="none">No PDF URL</option></select>
+  <label class="h">Related documents</label>
+  <select id="rel"><option value="">Any</option><option value="yes">Has related documents</option><option value="no">No related documents</option></select>
+  <label class="h">Document type <a href="#" id="typesAll" style="font-weight:400;text-transform:none">all</a> / <a href="#" id="typesNone" style="font-weight:400;text-transform:none">none</a></label>
+  <div class="types" id="types"></div>
+  <p><button id="reset">Reset filters</button></p>
+</aside>
+<main>
+  <div class="bar"><div class="tabs"><button id="tabTable" class="on">Table</button><button id="tabGraph">Graph</button></div>
+    <span class="count" id="count">Loading…</span>
+    <form class="find" id="findForm" autocomplete="off"><input id="findId" type="text" placeholder="Go to document ID…" title="Document ID or NTRS URL"><button type="submit">Go</button></form>
+    <span class="findmsg" id="findMsg"></span><span class="sp"></span>
+    <div class="pager" id="pager"><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
+    <button id="export">Export CSV</button><button id="settings" title="Settings" aria-label="Settings">⚙</button></div>
+  <div class="content">
+    <div class="tablewrap"><table><thead><tr>
+      <th data-k="id">ID</th><th data-k="year">Year</th><th data-k="type">Type</th><th data-k="title">Title</th><th data-k="authors">Authors</th><th data-k="pdf">PDF</th>
+    </tr></thead><tbody id="tb"></tbody></table></div>
+    <div class="split" id="split">
+    <div class="graphwrap" id="graphwrap">
+      <canvas id="gc"></canvas>
+      <div class="gtools">
+        <label><input type="checkbox" id="gExt" checked> Related docs not in the collection</label>
+        <label><input type="checkbox" id="gNbr"> Related docs hidden by filters</label>
+        <label><input type="checkbox" id="gIso"> Docs without links</label>
+        <div class="btns"><button id="gFit">Fit</button><button id="gRelayout">Re-layout</button></div>
+        <div class="gstats" id="gstats"></div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="tip" id="tip"></div>
+      <div class="gempty" id="gempty">No links between the filtered documents.</div>
+    </div>
+    <div class="divider" id="divider" role="separator" aria-orientation="horizontal" aria-label="Resize the graph and the chat" tabindex="0" title="Drag to resize (double-click to reset)"></div>
+    <div class="chat" id="chat">
+      <div class="chathead"><span id="chatScope"></span><select id="sessions" aria-label="Past sessions" title="Open a past session to continue it"></select><button id="newSession">New session</button></div>
+      <div class="msgs" id="msgs"></div>
+      <form class="chatform" id="chatForm"><textarea id="chatQ" maxlength="4000" aria-label="Question" placeholder="Ask about space medicine… (Enter to send, Shift+Enter for a new line)"></textarea><button type="submit" id="chatSend">Send</button></form>
+    </div>
+    </div>
+    <div class="detail" id="detail"></div>
+  </div>
+</main>
+<dialog id="setDlg"><form id="setForm" autocomplete="off"><h2>Settings</h2><p class="hint">Saved to the .env file, which the notebooks also use.</p>
+  <div id="setFields"></div><div id="setMsg"></div>
+  <div class="btns"><button type="button" id="setCancel">Cancel</button><button type="submit" id="setSave">Save</button></div></form></dialog>
+<script src="/app.js"></script>
+</body></html>

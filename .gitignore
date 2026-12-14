@@ -1,0 +1,29 @@
+# Virtual environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local environment, secrets & keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*service-account*.json
+
+# Knowledge Base data & runtime artifacts
+Knowledge Base/
+*.db
+*.part
+*.tmp

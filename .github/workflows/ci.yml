@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    name: Lint, Type Check & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Lint with ruff
+        run: uv run ruff check Tools "Explorer UI" Tests
+      - name: Type check with mypy
+        run: uv run mypy Tools "Explorer UI"
+      - name: Run unit & server tests
+        run: uv run pytest -m "not ui" --cov --cov-report=term-missing
+
+  ui-tests:
+    name: Playwright UI Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Install Playwright Chromium
+        run: uv run playwright install chromium --with-deps
+      - name: Run UI tests
+        run: uv run pytest -m ui
