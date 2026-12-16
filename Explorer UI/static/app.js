@@ -126,14 +126,12 @@ function render() {
       <td>${r.localPdf ? '📄' : r.pdfUrl ? '🌐' : ''}</td></tr>`).join('');
 }
 
-const pdfIcon = id => hasLocalPdf(id) ? ` <a href="pdf/${esc(id)}.pdf" target="_blank" title="Open local PDF">📄</a>` : '';
-
 function relatedHtml(id) {
   const rel = [...(ADJ.get(id) || [])].sort();
   if (!rel.length) return '';
   return `<h3>Related documents (${rel.length})</h3><ul class="rel">${rel.map(t => BYID.has(t)
-    ? `<li><a href="#" data-goto="${esc(t)}">${esc(titleOf(t))}</a>${pdfIcon(t)}</li>`
-    : `<li><a href="#" data-goto="${esc(t)}">${esc(titleOf(t))}</a>${pdfIcon(t)} <span class="chip">${extLabel(t)}</span></li>`).join('')}</ul>`;
+    ? `<li><a href="#" data-goto="${esc(t)}">${esc(titleOf(t))}</a></li>`
+    : `<li><a href="#" data-goto="${esc(t)}">${esc(titleOf(t))}</a> <span class="chip">${extLabel(t)}</span></li>`).join('')}</ul>`;
 }
 
 // Features from documents.jsonl: keywords and counts are in FEAT, facts and Q&As are fetched on demand.
@@ -164,9 +162,8 @@ function showDetail(id) {
   if (!r) {  // related document that is not in the collection
     $('detail').innerHTML = `<div style="text-align:right"><button id="close">✕</button></div>
       <h2>${esc(titleOf(id))}</h2><div class="meta">${esc(id)} · ${isEvent(id) ? 'event / proceedings volume — not in the collection, linked from the papers presented there'
-        : hasLocalPdf(id) ? 'external document — not in the collection, PDF downloaded' : 'other doc not found — not in the collection, no PDF found'}</div>
+        : hasLocalPdf(id) ? 'external document — not in the collection' : 'other doc not found — not in the collection, no PDF found'}</div>
       <p>${[`<a href="https://ntrs.nasa.gov/citations/${esc(id)}" target="_blank">NTRS record</a>`,
-        hasLocalPdf(id) ? `<a href="pdf/${esc(id)}.pdf" target="_blank">Local PDF</a>` : '',
         EXT_PDF[id] && EXT_PDF[id].url ? `<a href="${esc(EXT_PDF[id].url)}" target="_blank">Remote PDF</a>` : '',
         hasLocalPdf(id) || (EXT_PDF[id] && EXT_PDF[id].url) ? '' : '<span class="chip">no PDF found</span>'].filter(Boolean).join(' · ')}</p>${relatedHtml(id)}`;
     $('detail').classList.add('open');
@@ -174,7 +171,6 @@ function showDetail(id) {
     return;
   }
   const links = [`<a href="${esc(r.recordUrl)}" target="_blank">NTRS record</a>`];
-  if (r.localPdf) links.push(`<a href="pdf/${esc(r.id)}.pdf" target="_blank">Local PDF</a>`);
   if (r.pdfUrl) links.push(`<a href="${esc(r.pdfUrl)}" target="_blank">Remote PDF</a>`);
   $('detail').innerHTML = `<div style="text-align:right"><button id="close">✕</button></div>
     <h2>${esc(r.title)}</h2>

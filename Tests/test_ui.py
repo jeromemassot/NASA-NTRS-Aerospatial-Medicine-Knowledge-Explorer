@@ -219,7 +219,8 @@ def test_detail(page):
     expect(detail).to_contain_text('Atomic facts (1)')
     expect(detail).to_contain_text('Bone is lost.')
     expect(detail.locator('.rel li')).to_have_count(3)
-    expect(detail.get_by_text('Local PDF', exact=True)).to_have_attribute('href', f'pdf/{BONE}.pdf')
+    expect(detail.get_by_text('Local PDF', exact=True)).to_have_count(0)
+    expect(detail.locator('a[href^="pdf/"]')).to_have_count(0)
     detail.locator('[data-kw=Bone]').click()
     expect_rows(page, BONE)
     page.click('#close')
@@ -243,6 +244,8 @@ def test_detail_of_external_documents(page, doc_id, title, text):
     page.press('#findId', 'Enter')
     expect(page.locator('#detail h2')).to_have_text(title)
     expect(page.locator('#detail')).to_contain_text(text)
+    expect(page.locator('#detail').get_by_text('Local PDF', exact=True)).to_have_count(0)
+    expect(page.locator('#detail a[href^="pdf/"]')).to_have_count(0)
     expect(page.locator('#findMsg')).to_contain_text('no table row')
 
 
