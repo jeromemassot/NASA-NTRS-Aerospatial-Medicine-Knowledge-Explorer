@@ -287,6 +287,7 @@ def graph(page):
 
 def test_graph(page):
     page.click('#tabGraph')
+    page.uncheck('#gChat')
     nodes, edges = graph(page)
     assert nodes == {BONE: 'in', MUSCLE: 'in', EVENT: 'event', EXT_WITH_PDF: 'ext', EXT_MISSING: 'notfound'}
     assert edges == sorted(sorted(e) for e in [(BONE, MUSCLE), (BONE, EVENT), (BONE, EXT_MISSING), (MUSCLE, EVENT),
@@ -300,6 +301,7 @@ def test_graph(page):
 
 def test_graph_follows_the_filters(page):
     page.click('#tabGraph')
+    page.uncheck('#gChat')
     page.fill('#author', 'smith')
     page.wait_for_function('view.length === 1')
     assert graph(page)[0] == {BONE: 'in', EVENT: 'event', EXT_MISSING: 'notfound'}
@@ -311,6 +313,7 @@ def test_graph_follows_the_filters(page):
 
 def test_graph_click_on_a_node(page):
     page.click('#tabGraph')
+    page.uncheck('#gChat')
     page.evaluate('() => { G.alpha = 0; }')  # stop the layout, so that the node stays in place
 
     def click_node():
@@ -394,6 +397,39 @@ def test_chat_follow_up_stays_in_the_session(chat, gemini):
     assert len(gemini.calls[2]['contents']) == 3
     expect(chat.locator('#sessions option')).to_have_count(2)
     expect(chat.locator('#sessions option').nth(1)).to_contain_text('Bone loss in microgravity')
+
+
+def test_graph_shows_conversation_citations_by_default(chat, gemini):
+    expect(chat.locator('#gChat')).to_be_checked()
+    expect(chat.locator('#gempty')).to_be_visible()
+    expect(chat.locator('#gempty')).to_have_text('No documents cited in the conversation yet.')
+    assert graph(chat) == [{}, []]
+
+    gemini.replies = [
+        [search_chunk(query='bone')], [text_chunk(f'Bone loss [{BONE}].')], [text_chunk('Bone loss')],
+        [search_chunk(query='muscle')], [text_chunk(f'Muscle atrophy [{MUSCLE}].')], [text_chunk('Bone and muscle')],
+    ]
+    ask(chat, 'What happens to bones?')
+    expect(chat.locator('#gstats')).to_have_text('1 cited doc · 0 links')
+    assert graph(chat) == [{BONE: 'in'}, []]
+
+    ask(chat, 'And muscles?')
+    expect(chat.locator('#gstats')).to_have_text('2 cited docs · 1 link')
+    assert graph(chat) == [{BONE: 'in', MUSCLE: 'in'}, [[BONE, MUSCLE]]]
+
+    # User can overwrite by unchecking #gChat, then return to the conversation sub-graph.
+    chat.uncheck('#gChat')
+    expect(chat.locator('#gstats')).to_have_text('2 filtered docs · 3 other · 5 links')
+    chat.check('#gChat')
+    expect(chat.locator('#gstats')).to_have_text('2 cited docs · 1 link')
+
+    # Switching sessions updates the sub-graph accordingly.
+    chat.click('#newSession')
+    expect(chat.locator('#gempty')).to_be_visible()
+    assert graph(chat) == [{}, []]
+    chat.select_option('#sessions', index=1)
+    expect(chat.locator('#gstats')).to_have_text('2 cited docs · 1 link')
+    assert graph(chat) == [{BONE: 'in', MUSCLE: 'in'}, [[BONE, MUSCLE]]]
 
 
 def test_chat_uses_the_filters(chat, gemini):

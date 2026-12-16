@@ -246,26 +246,45 @@ function resizeChat(share) {
 })();
 
 /* ---------------- Graph view ---------------- */
-const G = {nodes: [], edges: [], idx: new Map(), adj: new Map(), pos: new Map(),
+const G = {nodes: [], edges: [], idx: new Map(), adj: new Map(), pos: new Map(), chatPos: new Map(),
   scale: 1, tx: 0, ty: 0, userView: false, alpha: 0, hover: null, drag: null,
   muted: null, shift: null};  // muted: node just deselected, not highlighted again until the pointer leaves it
+const chatCited = new Set();
+const activePos = () => $('gChat').checked ? G.chatPos : G.pos;
+
+function addCitedFromText(text) {
+  for (const id of (text.match(/\b\d{11}\b/g) || [])) {
+    if (BYID.has(id) || id in EXT) chatCited.add(id);
+  }
+}
 
 function buildGraph() {
-  const inView = new Set(view.map(r => r.id));
+  const chatOnly = $('gChat').checked;
   const showExt = $('gExt').checked, showNbr = $('gNbr').checked, showIso = $('gIso').checked;
+  $('gExt').disabled = $('gNbr').disabled = $('gIso').disabled = chatOnly;
   const kinds = new Map(), edgeMap = new Map();
-  for (const r of view) {
-    for (const t of ADJ.get(r.id) || []) {
-      const kind = inView.has(t) ? 'in' : BYID.has(t) ? (showNbr ? 'nbr' : null) : (showExt ? (isEvent(t) ? 'event' : hasLocalPdf(t) ? 'ext' : 'notfound') : null);
-      if (!kind) continue;
-      kinds.set(r.id, 'in'); if (!kinds.has(t)) kinds.set(t, kind);
-      edgeMap.set(r.id < t ? r.id + '|' + t : t + '|' + r.id, [r.id, t]);
+  if (chatOnly) {
+    for (const id of chatCited) {
+      kinds.set(id, BYID.has(id) ? 'in' : (isEvent(id) ? 'event' : hasLocalPdf(id) ? 'ext' : 'notfound'));
+      for (const t of ADJ.get(id) || []) {
+        if (chatCited.has(t)) edgeMap.set(id < t ? id + '|' + t : t + '|' + id, [id, t]);
+      }
     }
-    if (showIso) kinds.set(r.id, 'in');
+  } else {
+    const inView = new Set(view.map(r => r.id));
+    for (const r of view) {
+      for (const t of ADJ.get(r.id) || []) {
+        const kind = inView.has(t) ? 'in' : BYID.has(t) ? (showNbr ? 'nbr' : null) : (showExt ? (isEvent(t) ? 'event' : hasLocalPdf(t) ? 'ext' : 'notfound') : null);
+        if (!kind) continue;
+        kinds.set(r.id, 'in'); if (!kinds.has(t)) kinds.set(t, kind);
+        edgeMap.set(r.id < t ? r.id + '|' + t : t + '|' + r.id, [r.id, t]);
+      }
+      if (showIso) kinds.set(r.id, 'in');
+    }
   }
-  const nodes = [], idx = new Map();
+  const nodes = [], idx = new Map(), pos = activePos();
   for (const [id, kind] of kinds) {
-    const rec = BYID.get(id), p = G.pos.get(id);
+    const rec = BYID.get(id), p = pos.get(id);
     const n = {id, kind, feat: FEAT[id], title: titleOf(id), color: rec ? TYPE_COLOR[rec.type] : EXT_COLOR,
       x: p ? p.x : NaN, y: p ? p.y : NaN, vx: 0, vy: 0, deg: 0};
     idx.set(id, nodes.length); nodes.push(n);
@@ -309,7 +328,10 @@ function buildGraph() {
   G.alpha = fresh > nodes.length * 0.3 ? 1 : Math.max(G.alpha, fresh ? 0.4 : 0.05);
   G.userView = false;
   const inCount = nodes.filter(n => n.kind === 'in').length;
-  $('gstats').textContent = `${inCount.toLocaleString()} filtered docs · ${(nodes.length - inCount).toLocaleString()} other · ${edges.length.toLocaleString()} links`;
+  $('gstats').textContent = chatOnly
+    ? `${plural(nodes.length, 'cited doc')} · ${plural(edges.length, 'link')}`
+    : `${inCount.toLocaleString()} filtered docs · ${(nodes.length - inCount).toLocaleString()} other · ${edges.length.toLocaleString()} links`;
+  $('gempty').textContent = chatOnly ? 'No documents cited in the conversation yet.' : 'No links between the filtered documents.';
   $('gempty').style.display = nodes.length ? 'none' : 'flex';
   const types = [...new Set(nodes.filter(n => BYID.has(n.id)).map(n => BYID.get(n.id).type))];
   $('legend').innerHTML = types.filter(t => TYPE_COLOR[t] !== OTHER_COLOR).map(t => `<span><i style="background:${TYPE_COLOR[t]}"></i>${esc(t.replace(/_/g,' ').toLowerCase())}</span>`).join('') +
@@ -350,7 +372,8 @@ function tick() {
     n.vx *= 0.6; n.vy *= 0.6;
     n.x += Math.max(-30, Math.min(30, n.vx)); n.y += Math.max(-30, Math.min(30, n.vy));
   }
-  for (const n of N) G.pos.set(n.id, {x: n.x, y: n.y});
+  const pos = activePos();
+  for (const n of N) pos.set(n.id, {x: n.x, y: n.y});
   G.alpha *= 0.985;
 }
 
@@ -507,8 +530,8 @@ function nodeAt(mx, my) {
   });
   new ResizeObserver(() => kick()).observe($('graphwrap'));
   $('gFit').onclick = () => { G.userView = false; fit(); kick(); };
-  $('gRelayout').onclick = () => { G.pos.clear(); buildGraph(); };
-  ['gExt', 'gNbr', 'gIso'].forEach(id => $(id).addEventListener('change', buildGraph));
+  $('gRelayout').onclick = () => { activePos().clear(); buildGraph(); };
+  ['gChat', 'gExt', 'gNbr', 'gIso'].forEach(id => $(id).addEventListener('change', buildGraph));
   $('tabTable').onclick = () => setMode('table');
   $('tabGraph').onclick = () => setMode('graph');
 })();
@@ -573,12 +596,15 @@ function findDocument(input) {
   // Found, but not visible in the current view: explain why and offer a way to show it.
   let why;
   if (!BYID.has(id)) why = mode === 'table' ? 'Related document not in the collection, so it has no table row.'
+    : $('gChat').checked ? 'Not cited in the current conversation.'
     : $('gExt').checked ? 'Related document not in the collection, and not linked to any filtered document.' : 'Related document not in the collection, which the graph currently hides.';
+  else if (mode === 'graph' && $('gChat').checked && !chatCited.has(id)) why = 'Not cited in the current conversation.';
   else if (!view.some(r => r.id === id)) why = 'Excluded by the current filters.';
   else why = ADJ.has(id) ? 'Not drawn: its links are hidden by the graph options.' : 'Not drawn: it has no links.';
   const canFix = BYID.has(id);
   findMsg(esc(why) + (canFix ? ' <button id="findFix">Show it</button>' : ''), false);
   if (canFix) $('findFix').onclick = () => {
+    if (mode === 'graph' && $('gChat').checked) { $('gChat').checked = false; buildGraph(); }
     if (!view.some(r => r.id === id)) $('reset').click();
     if (mode === 'graph' && !G.idx.has(id)) { $('gIso').checked = true; buildGraph(); }
     findDocument(id);
@@ -631,12 +657,18 @@ async function loadSessions() {
 async function openSession(id) {
   const run = ++chatRun;
   setSession(id); $('msgs').innerHTML = CHAT_INTRO; $('chatSend').disabled = false; $('sessions').value = id || '';
+  chatCited.clear(); G.chatPos.clear();
+  if (mode === 'graph' && $('gChat').checked) buildGraph();
   if (!session) return;
   try {
     const res = await fetch(`chat/${session}.json`), msgs = res.ok ? await res.json() : [];
     if (run !== chatRun || !msgs.length) return;
     $('msgs').innerHTML = '';
-    for (const m of msgs) m.role === 'user' ? addMsg('user', esc(m.content)) : addMsg('model', answerHtml(m.content) + sourcesHtml(m.sources));
+    for (const m of msgs) {
+      m.role === 'user' ? addMsg('user', esc(m.content)) : addMsg('model', answerHtml(m.content) + sourcesHtml(m.sources));
+      addCitedFromText(m.content);
+    }
+    if (mode === 'graph' && $('gChat').checked) buildGraph();
   } catch (e) { if (run === chatRun) addMsg('err', 'Could not load this session (is the server still running?).'); }
 }
 // Yield the events of a streamed reply (one JSON object per line).
@@ -693,6 +725,10 @@ async function sendChat() {
     if (run !== chatRun) return;
     setSession(saved);
     showReply(reply, answerHtml(text) + sourcesHtml(sources));
+    const before = chatCited.size;
+    addCitedFromText(question);
+    addCitedFromText(text);
+    if (mode === 'graph' && $('gChat').checked && chatCited.size !== before) buildGraph();
   } catch (e) {
     if (run !== chatRun) return;
     asked.remove(); wait.remove(); if (reply) reply.remove(); addMsg('err', esc(e.message));  // not saved: put the question back to retry
