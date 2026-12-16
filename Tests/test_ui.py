@@ -381,14 +381,19 @@ def test_chat_answer_sources_and_history(chat, gemini):
 
 
 def test_chat_follow_up_stays_in_the_session(chat, gemini):
-    gemini.replies = [[text_chunk('Hello')], [text_chunk('Goodbye')]]
+    gemini.replies = [
+        [text_chunk('Hello')], [text_chunk('General greeting')],
+        [text_chunk('Bone loss occurs.')], [text_chunk('Bone loss in microgravity')],
+    ]
     ask(chat, 'Hi')
     expect(chat.locator('.msg.model')).to_have_text(['Hello'])
     expect(chat.locator('#chatSend')).to_be_enabled()
-    ask(chat, 'Bye')
-    expect(chat.locator('.msg.model')).to_have_text(['Hello', 'Goodbye'])
-    assert len(gemini.calls[1]['contents']) == 3
+    expect(chat.locator('#sessions option').nth(1)).to_contain_text('General greeting')
+    ask(chat, 'What happens to bones?')
+    expect(chat.locator('.msg.model')).to_have_text(['Hello', 'Bone loss occurs.'])
+    assert len(gemini.calls[2]['contents']) == 3
     expect(chat.locator('#sessions option')).to_have_count(2)
+    expect(chat.locator('#sessions option').nth(1)).to_contain_text('Bone loss in microgravity')
 
 
 def test_chat_uses_the_filters(chat, gemini):

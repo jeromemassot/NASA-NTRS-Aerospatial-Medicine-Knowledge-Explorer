@@ -40,11 +40,45 @@ def test_store_round_trip(store):
 
 def test_sessions_are_sorted_by_last_use_and_titled_by_first_question(store):
     store.add_turn('old', 'x' * 300, 'a', [])
-    store.add_turn('new', 'second', 'a', [])
-    assert [(s['id'], s['title']) for s in store.sessions()] == [('new', 'second'), ('old', 'x' * 200)]
-    store.add_turn('old', 'follow-up', 'a', [])
-    assert [s['id'] for s in store.sessions()] == ['old', 'new']
+    store.add_turn('new', 'second', 'a', [], title='Bone density in space')
+    assert [(s['id'], s['title']) for s in store.sessions()] == [('new', 'Bone density in space'), ('old', 'x' * 200)]
+    store.add_turn('old', 'follow-up', 'a', [], title='Radiation exposure')
+    assert [(s['id'], s['title']) for s in store.sessions()] == [('old', 'Radiation exposure'),
+                                                                 ('new', 'Bone density in space')]
     assert all(s['updated'] for s in store.sessions())
+
+
+def test_session_store_migrates_legacy_db_without_title(isolated):
+    with closing(sqlite3.connect(isolated.db)) as db, db:
+        db.executescript("""
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
+                role TEXT NOT NULL, content TEXT NOT NULL, sources TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO sessions (id) VALUES ('legacy');
+            INSERT INTO messages (session_id, role, content) VALUES ('legacy', 'user', 'First question');""")
+    store = chatbot.SessionStore()
+    assert [(s['id'], s['title']) for s in store.sessions()] == [('legacy', 'First question')]
+    store.add_turn('legacy', 'Follow-up', 'Answer', [], title='Microgravity muscle loss')
+    assert [(s['id'], s['title']) for s in store.sessions()] == [('legacy', 'Microgravity muscle loss')]
+
+
+def test_ask_names_session_by_main_topic(bot, gemini):
+    gemini.replies = [
+        [text_chunk('Hello!')],
+        [text_chunk('"General greeting."')],
+        [search_chunk(query='bone loss')],
+        [text_chunk(f'Yes [{BONE}].')],
+        [text_chunk('Bone loss in microgravity')],
+    ]
+    *_, last = bot.ask(None, 'Hi')
+    sid = last['session']
+    assert [(s['id'], s['title']) for s in bot.store.sessions()] == [(sid, 'General greeting')]
+    list(bot.ask(sid, 'Is bone lost in space?'))
+    assert [(s['id'], s['title']) for s in bot.store.sessions()] == [(sid, 'Bone loss in microgravity')]
+    assert gemini.calls[-1]['config'].system_instruction == chatbot.TITLE_PROMPT
+    assert gemini.calls[-1]['contents'][-1]['role'] == 'user'
 
 
 def test_add_turn_is_all_or_nothing(store, isolated):

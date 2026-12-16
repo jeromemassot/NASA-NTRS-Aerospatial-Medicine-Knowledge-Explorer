@@ -231,7 +231,10 @@ def test_chat_answer_is_finished_after_the_page_is_closed(serve):
 def test_chat_with_the_real_chatbot(serve, collection, gemini):
     records = explorer.load_data()[0]['records']
     port = serve(chatbot=chatbot.Chatbot({r['id']: r for r in records}))
-    gemini.replies = [[search_chunk(query='muscle')], [text_chunk('Answer')], [text_chunk('Thanks!')]]
+    gemini.replies = [
+        [search_chunk(query='muscle')], [text_chunk('Answer')], [text_chunk('Muscle atrophy in space')],
+        [text_chunk('Thanks!')], [text_chunk('Muscle atrophy in spaceflight')],
+    ]
     first = events(post(port, '/chat', {'question': 'Muscles?', 'ids': [MUSCLE]}))
     assert [s['id'] for s in first[0]['sources']] == [MUSCLE]
     session = first[-1]['session']
@@ -239,7 +242,7 @@ def test_chat_with_the_real_chatbot(serve, collection, gemini):
     history = json.loads(request(port, 'GET', f'/chat/{session}.json').body)
     assert [m['content'] for m in history] == ['Muscles?', 'Answer', 'Thanks', 'Thanks!']
     [listed] = json.loads(request(port, 'GET', '/chat/sessions.json').body)
-    assert (listed['id'], listed['title']) == (session, 'Muscles?')
+    assert (listed['id'], listed['title']) == (session, 'Muscle atrophy in spaceflight')
 
 
 # ---------------- Settings ----------------

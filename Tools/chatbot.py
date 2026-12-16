@@ -32,6 +32,13 @@ If they do not contain the answer, say so plainly instead of filling the gap fro
 - Be concise. Use short paragraphs, "- " bullet lists and **bold** only: no headings, tables or links.
 - Answer in the language of the question."""
 
+TITLE_PROMPT = """Summarize the main topic of this conversation in 3 to 7 words for a session list.
+
+- Return only the short topic title, with no quotes or trailing punctuation.
+- Ignore greetings or conversational filler and focus on the substantive topic discussed.
+- If the conversation has no substantive topic yet (e.g. only greetings), return a short 2 to 4 word label.
+- Use the language of the user's messages."""
+
 INTENT_PROMPT = """You are the assistant of an application that explores the space medicine documents of the \
 NASA NTRS collection. First identify the intent of the user's latest message, using the conversation for context.
 
@@ -73,6 +80,7 @@ class SessionStore:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
+                    title TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
                 CREATE TABLE IF NOT EXISTS messages (
                     id INTEGER PRIMARY KEY,
@@ -82,6 +90,9 @@ class SessionStore:
                     sources TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
                 CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, id);""")
+            cols = {row[1] for row in db.execute('PRAGMA table_info(sessions)')}
+            if 'title' not in cols:
+                db.execute('ALTER TABLE sessions ADD COLUMN title TEXT')
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path)
@@ -95,21 +106,33 @@ class SessionStore:
         return [{'role': r, 'content': c, 'sources': json.loads(s)} for r, c, s in rows]
 
     def sessions(self) -> list[dict[str, Any]]:
-        """Return the saved sessions, most recently used first, titled by their first question."""
+        """Return the saved sessions, most recently used first, titled by their main topic."""
         with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT m.session_id, MAX(m.created_at),
-                       (SELECT content FROM messages WHERE session_id = m.session_id ORDER BY id LIMIT 1)
-                FROM messages m GROUP BY m.session_id ORDER BY MAX(m.id) DESC""").fetchall()
+                       COALESCE(NULLIF(s.title, ''),
+                                (SELECT content FROM messages WHERE session_id = m.session_id ORDER BY id LIMIT 1))
+                FROM messages m
+                JOIN sessions s ON s.id = m.session_id
+                GROUP BY m.session_id ORDER BY MAX(m.id) DESC""").fetchall()
         return [{'id': i, 'updated': updated, 'title': title[:200]} for i, updated, title in rows]
 
-    def add_turn(self, session_id: str, question: str, answer: str, sources: list[dict[str, Any]]) -> None:
+    def add_turn(
+        self,
+        session_id: str,
+        question: str,
+        answer: str,
+        sources: list[dict[str, Any]],
+        title: str | None = None,
+    ) -> None:
         """Save a question and its answer together, so a failed answer leaves nothing behind."""
         with closing(self._connect()) as db, db:
             db.execute('INSERT OR IGNORE INTO sessions (id) VALUES (?)', (session_id,))
             db.executemany('INSERT INTO messages (session_id, role, content, sources) VALUES (?, ?, ?, ?)',
                            [(session_id, 'user', question, '[]'),
                             (session_id, 'model', answer, json.dumps(sources, ensure_ascii=False))])
+            if title:
+                db.execute('UPDATE sessions SET title = ? WHERE id = ?', (title[:200], session_id))
 
 
 def _models_url(base_url: str) -> str:
@@ -248,6 +271,17 @@ def content(role: str, text: str) -> dict[str, Any]:
     return {'role': role, 'parts': [{'text': text}]}
 
 
+def _summarize_topic(history: list[dict[str, Any]]) -> str | None:
+    """Return a short main-topic title for the session, or None if summarization fails."""
+    prompt = content('user', 'Summarize the main topic of the conversation above in 3 to 7 words.')
+    try:
+        raw = ''.join(chunk.text for chunk in stream(TITLE_PROMPT, history + [prompt]) if chunk.text)
+    except Exception:
+        return None
+    title = ' '.join(raw.split()).strip('"\'.,:;!?-')
+    return title[:200] or None
+
+
 class Chatbot:
     def __init__(self, documents: dict[str, dict[str, Any]]) -> None:
         """documents: {doc_id: {'title', 'year', 'abstract'}}"""
@@ -293,7 +327,8 @@ class Chatbot:
         answer = ''.join(pieces).strip()
         if not answer:
             raise RuntimeError('the model returned an empty answer')
-        self.store.add_turn(session_id, question, answer, sources)
+        title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
+        self.store.add_turn(session_id, question, answer, sources, title=title)
         yield {'session': session_id}
 
     def retrieve(self, query: str, allowed: set[str] | None) -> tuple[list[dict[str, Any]], str]:
