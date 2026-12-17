@@ -192,10 +192,14 @@ resource "google_compute_global_address" "lb_ip" {
 
 resource "google_compute_managed_ssl_certificate" "lb_cert" {
   project = var.project_id
-  name    = "${var.service_name}-cert"
+  name    = "${var.service_name}-cert-${substr(md5(local.lb_domain), 0, 8)}"
 
   managed {
     domains = [local.lb_domain]
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
