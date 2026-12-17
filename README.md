@@ -1,3 +1,5 @@
+<div align="center">
+
 # Spatial Medicine — NASA NTRS Knowledge Base & Explorer
 
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=for-the-badge&logo=python&logoColor=white)
@@ -16,6 +18,7 @@
 ![mypy](https://img.shields.io/badge/mypy-Type_Checker-2A6DB2?style=for-the-badge&logo=python&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
 ![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=for-the-badge)
+</div>
 
 A knowledge base pipeline, semantic search engine, and local web explorer for **NASA Technical Reports Server (NTRS)** space medicine documents. It enriches raw NTRS abstracts with keywords, atomic facts, Q&A pairs, and dense embeddings using Gemini on Vertex AI, and provides an interactive browser UI with document filtering, citation-graph visualization, and a multi-turn RAG chatbot.
 
