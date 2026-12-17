@@ -29,15 +29,15 @@ A knowledge base pipeline, semantic search engine, and local web explorer for **
 ### 1. Explorer UI (`Explorer UI/explorer.py`, `Explorer UI/data_loader.py`, `Explorer UI/static/`)
 A local `ExplorerServer` (`ThreadingHTTPServer`, defaulting to `http://127.0.0.1:8765`) serving a modular HTML/CSS/JS interface:
 - **Browse & Filter:** Filter NTRS documents by metadata, document type, keywords, and search queries, with CSV export support.
-- **Document Details:** Inspect NTRS metadata, extracted keywords, atomic facts, Q&A pairs, and open streamed local PDFs (`/pdf/<id>.pdf`) or remote URLs.
-- **Citation Graph:** Interactive **Graph** tab visualizing `Related Documents` links (including external parent volumes and conference/symposium events) synchronized with active filters.
+- **Document Details:** Inspect NTRS metadata, extracted keywords, atomic facts, Q&A pairs, related documents, and links to the NTRS record or remote PDF URLs.
+- **Citation Graph:** Interactive **Graph** tab that displays an independent sub-graph of documents cited in the active conversation by default (`Cited in conversation only`), with a toggle to explore the full filtered collection graph (including external parent volumes and conference/symposium events).
 - **Performance & Caching:** Serves `/data.json` with `gzip` compression and `ETag` / `If-None-Match` (`304 Not Modified`) caching, and streams PDFs in 64 KiB chunks.
 - **Integrated RAG Chat & Settings:** Streamed NDJSON chat interface backed by `Tools/chatbot.py` and a live `.env` settings modal backed by `Tools/settings.py` (including live local model discovery via `POST /local-models`). Both are optional—the core explorer runs using only the Python standard library.
 
 ### 2. Semantic Search & RAG Chatbot (`Tools/semantic_index.py`, `Tools/chatbot.py`)
 - **Exact Vector Index:** `SemanticIndex` stores 768-dimensional unit-normalized `float32` abstract embeddings (`gemini-embedding-2`) in `Knowledge Base/NASA/index/abstracts.npz`, automatically rebuilding whenever `documents.jsonl` changes.
 - **Vertex AI or Local OpenAI-Compatible Models:** `Chatbot` uses `gemini-4-hydrogen` on Vertex AI by default, or routes completions to any local OpenAI-compatible endpoint (e.g. Ollama, LM Studio, vLLM) when `LOCAL_MODEL_URL` is configured—automatically discovering served models (`/v1/models`) and falling back to direct semantic search if the local endpoint does not support `tools`.
-- **Intent Routing, Citations & Persistence:** Decides whether a message requires `search_abstracts` (respecting active UI document filters), streams responses with `[Document ID]` citations, and stores multi-turn conversation history in `Explorer UI/chat_sessions.db` (SQLite).
+- **Intent Routing, Citations & Persistence:** Decides whether a message requires `search_abstracts` (respecting active UI document filters), streams responses with `[Document ID]` citations, automatically titles each session by its main conversation topic, and stores multi-turn conversation history in `Explorer UI/chat_sessions.db` (SQLite).
 
 ### 3. Data Pipeline & Ingestion (`Notebooks/`, `Tools/parsing.py`, `Tools/external_documents.py`, `Tools/ntrs.py`)
 - **GraphRAG Enrichment Notebook:** Reads `space-medicine-ntrs-clean.csv` with Pandas, runs Gemini batch prediction jobs via Google Cloud Storage (`google-cloud-storage` + `google-genai`) to generate keywords, atomic facts, Q&As, and embeddings, and writes `documents.jsonl` and `qas.jsonl`.
