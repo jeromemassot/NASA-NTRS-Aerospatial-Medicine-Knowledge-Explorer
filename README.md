@@ -48,7 +48,7 @@ A local `ExplorerServer` (`ThreadingHTTPServer`, defaulting to `http://127.0.0.1
 
 ## Cloud Run Deployment vs. Local Application
 
-This `cloud` branch adapts the local Explorer for public deployment on **Google Cloud Run** (`us-central1`). Compared to running `Explorer UI/explorer.py` locally, the Cloud Run version introduces the following differences:
+This `cloud` branch adapts the local Explorer for deployment on **Google Cloud Run** (`us-central1`). Compared to running `Explorer UI/explorer.py` locally, the Cloud Run version introduces the following differences:
 
 - **FastAPI + Uvicorn Server (`Explorer UI/api.py`):** Replaces the local `ThreadingHTTPServer` (`127.0.0.1:8765`) with a FastAPI application served by Uvicorn on `0.0.0.0:${PORT:-8080}`, exposing `/healthz` alongside the existing API routes and static frontend (`/`).
 - **GCS-Backed Data & NumPy Index:** Instead of reading `Knowledge Base/NASA/json/documents.jsonl` and `abstracts.npz` from local disk (or rebuilding the index on startup), `data_loader.py` and `Tools/semantic_index.py` stream `documents.jsonl` and load `abstracts.npz` directly from `gs://nasa_projects/ntrs_documents/data/` via `DOCUMENTS_GCS_URI` and `INDEX_GCS_URI`.
@@ -56,7 +56,23 @@ This `cloud` branch adapts the local Explorer for public deployment on **Google 
 - **Ephemeral & Isolated Chat Sessions:** Conversations are stored in `/tmp/chat_sessions.db` (`CHAT_DB_PATH`, per-instance and non-persistent across restarts). In read-only/public mode, `GET /chat/sessions.json` only returns sessions matching the caller's `?ids=...` list from browser `localStorage`, preventing cross-user session leakage.
 - **Public Endpoint Guardrails:** `POST /chat` enforces `MAX_BODY_BYTES` (`2_000_000`), `MAX_CHAT_IDS` (`50_000`), and per-IP sliding-window rate limiting (`CHAT_RATE_LIMIT_PER_MIN`, default `20/min`).
 - **Theme Switcher:** Includes a `System` / `Light` / `Dark` icon switcher in the top toolbar (persisted in `localStorage`).
-- **Container & IaC Artifacts:** Adds [`Dockerfile`](Dockerfile) (non-root `appuser`), [`infra/terraform/`](infra/terraform/) (GCS remote state at `gs://nasa_projects/terraform`, `nasa` Artifact Registry repo, service account IAM, and public Cloud Run v2 service), and [`deploy/`](deploy/) Cloud Build & deployment scripts.
+- **Container & IaC Artifacts:** Adds [`Dockerfile`](Dockerfile) (non-root `appuser`), [`infra/terraform/`](infra/terraform/) (GCS remote state at `gs://nasa_projects/terraform`, `nasa` Artifact Registry repo, service account IAM, and Cloud Run v2 service), and [`deploy/`](deploy/) Cloud Build & deployment scripts.
+
+---
+
+## Load Balancing, Landing Page & IAP
+
+Traffic is routed through a **Global External Application Load Balancer** using **Pattern A** (a public landing page in front of an IAP-protected Cloud Run backend):
+
+1. **Public Landing Page (`/` → GCS Backend Bucket):**
+   - [`landing/index.html`](landing/index.html) is hosted in `gs://nasa_projects_landing` (multi-region `US`, Cloud CDN enabled) and served at `/` without authentication.
+   - Terraform tracks `source_md5hash` on `index.html`, so updating `landing/index.html` and running `terraform apply` overwrites the bucket object automatically.
+2. **IAP-Protected Explorer (`/app/` → Serverless NEG → Cloud Run):**
+   - Requests to `/app` redirect (`301`) to `/app/`, and `/app/*` is rewritten (`path_prefix_rewrite = "/"`) to the Cloud Run Serverless NEG backend (`spatial-medicine-explorer-app-backend`). Relative asset paths in `Explorer UI/static/index.html` resolve cleanly under `/app/`.
+   - **Identity-Aware Proxy (IAP)** is enabled on the Load Balancer Backend Service using an OAuth 2.0 Web Client (`iap_client_id` / `iap_client_secret` in `terraform.tfvars`). Unauthenticated requests to `/app/` are redirected to Google Sign-In; only users granted `roles/iap.httpsResourceAccessor` (`iap_user_email`) can access the Explorer.
+3. **Locked-Down Cloud Run Ingress & HTTPS:**
+   - Cloud Run ingress is restricted to `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`, with `roles/run.invoker` granted exclusively to the GCP IAP service agent (`gcp-sa-iap`) so the Load Balancer + IAP cannot be bypassed.
+   - HTTPS is terminated at the Load Balancer using a Google-managed SSL certificate for `<lb-ip>.sslip.io` (or a custom `domain_name` in `terraform.tfvars`). See [`deploy/load_balancer_iap.md`](deploy/load_balancer_iap.md) for details.
 
 ---
 
@@ -132,10 +148,15 @@ Spatial Medicine/
 ├── .github/workflows/
 │   └── ci.yml               # GitHub Actions CI (ruff, mypy, pytest, Playwright)
 ├── Explorer UI/
+│   ├── api.py               # FastAPI + Uvicorn entrypoint for Cloud Run
 │   ├── explorer.py          # ExplorerServer HTTP server & CLI entrypoint
-│   ├── data_loader.py       # NTRS document loading, features & external classification
+│   ├── data_loader.py       # NTRS document loading (local or GCS), features & external classification
 │   ├── static/              # Frontend assets (index.html, styles.css, app.js)
 │   └── chat_sessions.db     # SQLite database for persisted chat sessions (gitignored)
+├── landing/
+│   └── index.html           # Animated Pattern A landing page for GCS Backend Bucket
+├── infra/terraform/         # Terraform IaC (Artifact Registry, Cloud Run, GCS LB & IAP)
+├── deploy/                  # Cloud Build config, deploy scripts & IAP routing notes
 ├── Tools/
 │   ├── __init__.py          # Tools package marker
 │   ├── ntrs.py              # Shared NTRS paths, URL cleaners & relation helpers
@@ -149,8 +170,11 @@ Spatial Medicine/
 │                            # Batch enrichment & embedding pipeline (Vertex AI + GCS)
 ├── Knowledge Base/          # Local data, CSVs, JSONL, vector index & PDFs (gitignored)
 ├── Tests/                   # pytest unit, integration, and Playwright UI tests
+├── .dockerignore            # Excludes local caches, tests, and data from Docker context
 ├── .env.example             # Sanitized environment variable template
-├── .gitignore               # Ignores .venv, .env, Knowledge Base/, caches & runtime DBs
+├── .gcloudignore            # Controls files uploaded to Cloud Build
+├── .gitignore               # Ignores .venv, .env, Knowledge Base/, Terraform state/vars & DBs
+├── Dockerfile               # Non-root Python 3.12 container for Cloud Run
 ├── CONTRIBUTING.md          # Contribution & local verification guide
 ├── LICENSE                  # Apache License 2.0
 ├── SECURITY.md              # Security policy & design notes
