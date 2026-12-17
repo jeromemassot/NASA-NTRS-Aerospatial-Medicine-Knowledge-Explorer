@@ -513,3 +513,18 @@ def test_page_without_the_optional_tools(open_page):
     page.click('#settings')
     expect(page.locator('#setMsg')).to_contain_text('Settings are unavailable')
     expect(page.locator('#setSave')).to_be_disabled()
+
+
+def test_theme_switch(page):
+    expect(page.locator('#theme button[data-theme="system"]')).to_have_attribute('aria-pressed', 'true')
+    page.click('#theme button[data-theme="dark"]')
+    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    expect(page.locator('#theme button[data-theme="dark"]')).to_have_attribute('aria-pressed', 'true')
+    assert page.evaluate("localStorage.getItem('theme')") == 'dark'
+    page.reload()
+    expect(page.locator('#theme button[data-theme="dark"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    page.click('#theme button[data-theme="light"]')
+    expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+    page.click('#theme button[data-theme="system"]')
+    expect(page.locator('#theme button[data-theme="system"]')).to_have_attribute('aria-pressed', 'true')

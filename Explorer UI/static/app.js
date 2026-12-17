@@ -416,13 +416,14 @@ function draw() {
   const focusId = G.hover ? G.hover.id : (G.idx.has(selected) ? selected : null);
   const focus = focusId ? new Set([focusId, ...G.adj.get(focusId).map(m => m.id)]) : null;
 
+  const dark = document.documentElement.dataset.theme === 'dark';
   ctx.lineWidth = 1 / G.scale;
-  ctx.strokeStyle = focus ? 'rgba(110,120,140,.08)' : 'rgba(110,120,140,.35)';
+  ctx.strokeStyle = focus ? (dark ? 'rgba(148,163,184,.12)' : 'rgba(110,120,140,.08)') : (dark ? 'rgba(148,163,184,.38)' : 'rgba(110,120,140,.35)');
   ctx.beginPath();
   for (const [s, t] of G.edges) if (!focus || (s.id !== focusId && t.id !== focusId)) { ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); }
   ctx.stroke();
   if (focus) {
-    ctx.strokeStyle = '#2457c5'; ctx.lineWidth = 1.6 / G.scale; ctx.beginPath();
+    ctx.strokeStyle = dark ? '#60a5fa' : '#2457c5'; ctx.lineWidth = 1.6 / G.scale; ctx.beginPath();
     for (const [s, t] of G.edges) if (s.id === focusId || t.id === focusId) { ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); }
     ctx.stroke();
   }
@@ -432,20 +433,20 @@ function draw() {
     if (n.kind === 'event') {  // diamond
       const s = n.r * 1.35;
       ctx.moveTo(n.x, n.y - s); ctx.lineTo(n.x + s, n.y); ctx.lineTo(n.x, n.y + s); ctx.lineTo(n.x - s, n.y); ctx.closePath();
-      ctx.fillStyle = '#fff7e6'; ctx.fill(); ctx.strokeStyle = EVENT_COLOR; ctx.lineWidth = 2 / G.scale; ctx.stroke();
+      ctx.fillStyle = dark ? '#3b2f13' : '#fff7e6'; ctx.fill(); ctx.strokeStyle = EVENT_COLOR; ctx.lineWidth = 2 / G.scale; ctx.stroke();
     } else ctx.arc(n.x, n.y, n.r, 0, 2 * Math.PI);
     if (n.kind === 'event') { /* already filled and stroked above */ }
-    else if (n.kind === 'ext') { ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = EXT_COLOR; ctx.lineWidth = 1.5 / G.scale; ctx.stroke(); }
+    else if (n.kind === 'ext') { ctx.fillStyle = dark ? '#1e293b' : '#fff'; ctx.fill(); ctx.strokeStyle = EXT_COLOR; ctx.lineWidth = 1.5 / G.scale; ctx.stroke(); }
     else if (n.kind === 'notfound') {
-      ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = NOTFOUND_COLOR; ctx.lineWidth = 1.5 / G.scale;
+      ctx.fillStyle = dark ? '#1e293b' : '#fff'; ctx.fill(); ctx.strokeStyle = NOTFOUND_COLOR; ctx.lineWidth = 1.5 / G.scale;
       ctx.setLineDash([2 / G.scale, 2 / G.scale]); ctx.stroke(); ctx.setLineDash([]);
     }
     else { ctx.fillStyle = n.color; ctx.fill(); }
-    if (n.id === selected) { ctx.strokeStyle = '#1d2330'; ctx.lineWidth = 2.5 / G.scale; ctx.stroke(); }
+    if (n.id === selected) { ctx.strokeStyle = dark ? '#f8fafc' : '#1d2330'; ctx.lineWidth = 2.5 / G.scale; ctx.stroke(); }
   }
   ctx.globalAlpha = 1;
   // Labels: hubs when zoomed in a bit, everything when zoomed in a lot, plus the focused neighbourhood.
-  ctx.font = `${11 / G.scale}px system-ui, Segoe UI, sans-serif`; ctx.fillStyle = '#1d2330';
+  ctx.font = `${11 / G.scale}px system-ui, Segoe UI, sans-serif`; ctx.fillStyle = dark ? '#e2e8f0' : '#1d2330';
   const minDeg = G.scale > 3 ? 0 : G.scale > 1.2 ? 8 : Infinity;
   for (const n of G.nodes) {
     if (focus ? !focus.has(n.id) : n.deg < minDeg) continue;
@@ -570,6 +571,27 @@ $('reset').onclick = () => { ['q','author','y0','y1'].forEach(id => $(id).value 
   document.querySelectorAll('#types input').forEach(i => i.checked = true); apply(); };
 $('prev').onclick = () => { if (page > 0) { page--; render(); } };
 $('next').onclick = () => { if ((page + 1) * PAGE_SIZE < view.length) { page++; render(); } };
+const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(choice) {
+  const pref = choice === 'light' || choice === 'dark' ? choice : 'system';
+  localStorage.setItem('theme', pref);
+  document.documentElement.dataset.theme = pref === 'system' ? (darkMedia.matches ? 'dark' : 'light') : pref;
+  document.querySelectorAll('#theme button').forEach(b => {
+    const on = b.dataset.theme === pref;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  if (G.nodes.length) draw();
+}
+$('theme').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-theme]');
+  if (btn) applyTheme(btn.dataset.theme);
+});
+darkMedia.addEventListener('change', () => {
+  if ((localStorage.getItem('theme') || 'system') === 'system') applyTheme('system');
+});
+applyTheme(localStorage.getItem('theme') || 'system');
+
 $('export').onclick = exportCsv;
 
 /* ---------------- Find a document by ID ---------------- */
