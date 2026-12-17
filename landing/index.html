@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NASA NTRS · Space Medicine Knowledge Explorer</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f9;
+      --surface: rgba(255, 255, 255, .86);
+      --line: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --accent-soft: #eff6ff;
+      --chip-line: #dbeafe;
+      --shadow: 0 20px 50px rgba(15, 23, 42, .10), 0 2px 8px rgba(15, 23, 42, .05);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #070d1a;
+      --surface: rgba(15, 23, 42, .82);
+      --line: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --accent-soft: #172554;
+      --chip-line: #1e3a8a;
+      --shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 2px 10px rgba(0, 0, 0, .35);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    #spaceCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: auto;
+    }
+    header {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 28px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -.01em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+    }
+    .tabs {
+      display: inline-flex;
+      gap: 2px;
+      background: var(--surface);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 2px;
+    }
+    .tabs button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .tabs button.on {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    main {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      pointer-events: none;
+    }
+    .card {
+      pointer-events: auto;
+      max-width: 660px;
+      width: 100%;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      padding: 36px 38px;
+      animation: rise .55s cubic-bezier(.2, .8, .2, 1) both;
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--chip-line);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: clamp(26px, 4vw, 36px);
+      line-height: 1.18;
+      letter-spacing: -.025em;
+      margin: 0 0 14px;
+    }
+    p.lead {
+      color: var(--muted);
+      font-size: 16px;
+      margin: 0 0 22px;
+    }
+    .pillars {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 28px;
+    }
+    .pill {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--text);
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 15px;
+      padding: 12px 22px;
+      border-radius: 10px;
+      box-shadow: 0 6px 18px rgba(29, 78, 216, .28);
+      transition: background-color .15s, transform .15s, box-shadow .15s;
+    }
+    .cta:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px rgba(29, 78, 216, .35);
+    }
+    .auth-note {
+      font-size: 12px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    footer {
+      position: relative;
+      z-index: 1;
+      text-align: center;
+      padding: 14px 20px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .card { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="spaceCanvas" aria-hidden="true"></canvas>
+
+  <header>
+    <div class="brand"><span class="brand-dot"></span>NASA NTRS · Space Medicine</div>
+    <div class="tabs" id="theme" role="group" aria-label="Theme">
+      <button type="button" data-theme="system" title="System theme" aria-label="System theme" aria-pressed="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M5.5 14h5M8 11.5V14"/></svg>
+      </button>
+      <button type="button" data-theme="light" title="Light theme" aria-label="Light theme" aria-pressed="false">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+      </button>
+      <button type="button" data-theme="dark" title="Dark theme" aria-label="Dark theme" aria-pressed="false">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.3 9.7A5.5 5.5 0 0 1 6.3 2.7a5.5 5.5 0 1 0 7 7z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="heroTitle">
+      <div class="eyebrow">Aerospace Medicine · GraphRAG</div>
+      <h1 id="heroTitle">Explore Space Medicine Research Through Citation Graphs &amp; AI</h1>
+      <p class="lead">
+        Search thousands of NASA Technical Reports Server (NTRS) studies on microgravity physiology,
+        radiation countermeasures, and human spaceflight—with interactive citation sub-graphs and grounded RAG answers.
+      </p>
+      <div class="pillars">
+        <span class="pill">7,800+ NTRS Abstracts</span>
+        <span class="pill">Semantic Vector Search</span>
+        <span class="pill">Interactive Citation Graph</span>
+        <span class="pill">Vertex AI Gemini RAG</span>
+      </div>
+      <div class="actions">
+        <a id="launchBtn" class="cta" href="/app">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg>
+          Sign in &amp; Launch Explorer
+        </a>
+        <span class="auth-note">Protected by Google Identity-Aware Proxy (IAP)</span>
+      </div>
+    </section>
+  </main>
+
+  <footer>NASA NTRS Space Medicine Knowledge Base &amp; Explorer</footer>
+
+  <script>
+    // Target URL of the IAP-protected Cloud Run Explorer service behind the Load Balancer.
+    // Override via ?app=https://... or edit this constant before uploading to the GCS landing bucket.
+    const DEFAULT_APP_URL = '/app';
+    const appParam = new URLSearchParams(location.search).get('app');
+    if (appParam && /^(\/|https:\/\/)/.test(appParam)) {
+      document.getElementById('launchBtn').setAttribute('href', appParam);
+    } else {
+      document.getElementById('launchBtn').setAttribute('href', DEFAULT_APP_URL);
+    }
+
+    // Theme management (shared 'theme' localStorage key with Explorer UI)
+    const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+    function applyTheme(choice) {
+      const pref = choice === 'light' || choice === 'dark' ? choice : 'system';
+      localStorage.setItem('theme', pref);
+      document.documentElement.dataset.theme = pref === 'system' ? (darkMedia.matches ? 'dark' : 'light') : pref;
+      document.querySelectorAll('#theme button').forEach(b => {
+        const on = b.dataset.theme === pref;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    }
+    document.getElementById('theme').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-theme]');
+      if (btn) applyTheme(btn.dataset.theme);
+    });
+    darkMedia.addEventListener('change', () => {
+      if ((localStorage.getItem('theme') || 'system') === 'system') applyTheme('system');
+    });
+    applyTheme(localStorage.getItem('theme') || 'system');
+
+    // Orbital Space Medicine Knowledge Graph animation
+    const canvas = document.getElementById('spaceCanvas');
+    const ctx = canvas.getContext('2d');
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const topics = [
+      'Microgravity', 'Bone Density', 'Radiation', 'Cardiovascular',
+      'Neuro-Vestibular', 'Muscle Atrophy', 'Life Support', 'Countermeasures',
+      'Sleep & Circadian', 'Immune Response', 'EVA Physiology', 'Ocular Health'
+    ];
+    let w = 0, h = 0, dpr = 1, pointer = { x: -9999, y: -9999 };
+    const nodes = topics.map((label, i) => {
+      const ring = i % 3;
+      return {
+        label,
+        ring,
+        angle: (i / topics.length) * Math.PI * 2,
+        speed: (0.00028 + ring * 0.00012) * (ring % 2 === 0 ? 1 : -1),
+        radiusFactor: 0.22 + ring * 0.13,
+        size: 4.5 + (i % 3) * 1.4,
+      };
+    });
+    const edges = [];
+    for (let i = 0; i < nodes.length; i++) {
+      edges.push([i, (i + 1) % nodes.length]);
+      edges.push([i, (i + 4) % nodes.length]);
+    }
+
+    function resize() {
+      dpr = window.devicePixelRatio || 1;
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    window.addEventListener('resize', resize);
+    window.addEventListener('pointermove', e => { pointer.x = e.clientX; pointer.y = e.clientY; });
+    resize();
+
+    let t = 0;
+    function render() {
+      const dark = document.documentElement.dataset.theme === 'dark';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w * 0.5, cy = h * 0.5;
+      const base = Math.min(w, h);
+
+      // Subtle orbital rings
+      ctx.lineWidth = 1;
+      for (let r = 0; r < 3; r++) {
+        const rad = base * (0.22 + r * 0.13);
+        ctx.strokeStyle = dark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(15, 23, 42, 0.07)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rad * 1.28, rad * 0.78, -0.18, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Compute orbital positions
+      const pts = nodes.map(n => {
+        const a = n.angle + (reduceMotion ? 0 : t * n.speed * 16);
+        const rx = base * n.radiusFactor * 1.28;
+        const ry = base * n.radiusFactor * 0.78;
+        const rot = -0.18;
+        const lx = Math.cos(a) * rx;
+        const ly = Math.sin(a) * ry;
+        const x = cx + lx * Math.cos(rot) - ly * Math.sin(rot);
+        const y = cy + lx * Math.sin(rot) + ly * Math.cos(rot);
+        return { x, y, n };
+      });
+
+      // Edges + travelling telemetry pulses
+      for (let eIdx = 0; eIdx < edges.length; eIdx++) {
+        const [i, j] = edges[eIdx];
+        const a = pts[i], b = pts[j];
+        ctx.strokeStyle = dark ? 'rgba(59, 130, 246, 0.18)' : 'rgba(29, 78, 216, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        if (!reduceMotion) {
+          const p = ((t * 0.004 + eIdx * 0.17) % 1);
+          const px = a.x + (b.x - a.x) * p;
+          const py = a.y + (b.y - a.y) * p;
+          ctx.fillStyle = dark ? 'rgba(96, 165, 250, 0.65)' : 'rgba(29, 78, 216, 0.45)';
+          ctx.beginPath();
+          ctx.arc(px, py, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Nodes & labels
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      for (const { x, y, n } of pts) {
+        const hover = Math.hypot(pointer.x - x, pointer.y - y) < 34;
+        ctx.fillStyle = hover
+          ? (dark ? '#93c5fd' : '#1e40af')
+          : (dark ? 'rgba(59, 130, 246, 0.85)' : 'rgba(29, 78, 216, 0.78)');
+        ctx.beginPath();
+        ctx.arc(x, y, hover ? n.size * 1.45 : n.size, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = hover
+          ? (dark ? '#f8fafc' : '#0f172a')
+          : (dark ? 'rgba(203, 213, 225, 0.65)' : 'rgba(51, 65, 85, 0.65)');
+        ctx.fillText(n.label, x + n.size + 6, y + 4);
+      }
+
+      t++;
+      if (!reduceMotion) requestAnimationFrame(render);
+    }
+    render();
+  </script>
+</body>
+</html>

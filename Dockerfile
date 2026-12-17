@@ -13,6 +13,7 @@ RUN uv pip install --system --no-cache -r pyproject.toml
 
 COPY Tools ./Tools
 COPY ["Explorer UI", "./Explorer UI"]
+COPY landing ./landing
 COPY ["Knowledge Base/NASA/csv/space-medicine-ntrs-pdf-urls.csv", "./Knowledge Base/NASA/csv/"]
 COPY ["Knowledge Base/NASA/csv/external-documents-pdf-urls.csv", "./Knowledge Base/NASA/csv/"]
 

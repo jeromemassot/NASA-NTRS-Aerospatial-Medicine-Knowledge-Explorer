@@ -31,6 +31,10 @@ def test_healthz_and_static_index():
         assert html.status_code == 200
         assert b'NASA NTRS' in html.content
 
+        landing = client.get('/landing')
+        assert landing.status_code == 200
+        assert b'Sign in' in landing.content
+
 
 def test_data_json_etag_and_features():
     with make_client() as client:

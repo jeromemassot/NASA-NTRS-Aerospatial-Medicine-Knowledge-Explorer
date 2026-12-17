@@ -37,6 +37,7 @@ import explorer  # noqa: E402
 from ntrs import PDF_DIR  # noqa: E402
 
 STATIC_DIR = EXPLORER_DIR / 'static'
+LANDING_HTML = EXPLORER_DIR.parent / 'landing' / 'index.html'
 MAX_QUESTION_CHARS = explorer.MAX_QUESTION_CHARS
 MAX_CHAT_IDS = 50_000
 MAX_BODY_BYTES = explorer.MAX_BODY_BYTES
@@ -270,6 +271,12 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         if not pdf.is_file():
             raise HTTPException(status_code=404, detail='Not found')
         return FileResponse(pdf, media_type='application/pdf')
+
+    @application.get('/landing')
+    def get_landing() -> Response:
+        if not LANDING_HTML.is_file():
+            raise HTTPException(status_code=404, detail='Not found')
+        return FileResponse(LANDING_HTML, media_type='text/html; charset=utf-8')
 
     application.mount('/', StaticFiles(directory=STATIC_DIR, html=True), name='static')
     return application
