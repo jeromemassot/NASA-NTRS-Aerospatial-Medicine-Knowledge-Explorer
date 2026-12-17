@@ -27,6 +27,18 @@ variable "gcs_data_prefix" {
   default     = "ntrs_documents/data"
 }
 
+variable "landing_bucket" {
+  description = "Public GCS bucket for the Pattern A landing page."
+  type        = string
+  default     = "nasa_projects_landing"
+}
+
+variable "landing_bucket_location" {
+  description = "Location for the landing page bucket (multi-region US recommended for Global LB)."
+  type        = string
+  default     = "US"
+}
+
 variable "artifact_repo_name" {
   description = "Artifact Registry Docker repository name."
   type        = string
@@ -49,4 +61,29 @@ variable "semantic_top_k" {
   description = "Default number of abstracts retrieved per question."
   type        = number
   default     = 10
+}
+
+variable "domain_name" {
+  description = "Optional custom domain for the HTTPS Load Balancer certificate. Leave empty to use <lb-ip>.sslip.io."
+  type        = string
+  default     = ""
+}
+
+variable "iap_user_email" {
+  description = "Google account email authorized to access the app through IAP."
+  type        = string
+  default     = "jerome.massot.78@gmail.com"
+}
+
+variable "iap_client_id" {
+  description = "OAuth 2.0 Web Client ID for Load Balancer IAP."
+  type        = string
+  default     = ""
+}
+
+variable "iap_client_secret" {
+  description = "OAuth 2.0 Web Client Secret for Load Balancer IAP."
+  type        = string
+  sensitive   = true
+  default     = ""
 }

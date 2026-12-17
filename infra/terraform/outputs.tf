@@ -4,11 +4,26 @@ output "artifact_registry_repository" {
 }
 
 output "service_url" {
-  description = "Public Cloud Run service URL."
+  description = "Direct Cloud Run service URL (restricted to Load Balancer ingress)."
   value       = google_cloud_run_v2_service.app.uri
 }
 
 output "service_account_email" {
   description = "Runtime service account email."
   value       = google_service_account.cloudrun.email
+}
+
+output "landing_bucket_url" {
+  description = "GCS bucket hosting the Pattern A landing page."
+  value       = "gs://${google_storage_bucket.landing.name}"
+}
+
+output "load_balancer_ip" {
+  description = "Global External Load Balancer static IPv4 address."
+  value       = google_compute_global_address.lb_ip.address
+}
+
+output "load_balancer_url" {
+  description = "Public HTTPS URL for the landing page (and /app/ for the IAP-protected Explorer)."
+  value       = "https://${local.lb_domain}/"
 }

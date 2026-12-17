@@ -33,8 +33,7 @@ Write-Host "Deploying $Image to Cloud Run service $Service ($Region)..."
 gcloud run deploy $Service `
     --project $ProjectId `
     --region $Region `
-    --image $Image `
-    --allow-unauthenticated
+    --image $Image
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Done."

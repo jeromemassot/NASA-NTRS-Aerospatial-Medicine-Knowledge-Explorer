@@ -21,5 +21,4 @@ echo "Deploying ${IMAGE} to Cloud Run service ${SERVICE} (${REGION})..."
 gcloud run deploy "${SERVICE}" \
   --project "${PROJECT_ID}" \
   --region "${REGION}" \
-  --image "${IMAGE}" \
-  --allow-unauthenticated
+  --image "${IMAGE}"
