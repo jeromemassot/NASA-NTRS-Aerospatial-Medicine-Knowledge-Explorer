@@ -101,6 +101,8 @@ def test_direct_reply(bot, gemini):
     config = gemini.calls[0]['config']
     assert config.system_instruction == chatbot.INTENT_PROMPT
     assert config.tools[0].function_declarations[0].name == 'search_abstracts'
+    assert 'Never answer off-topic' in chatbot.INTENT_PROMPT
+    assert 'politely decline' in chatbot.ANSWER_PROMPT
 
 
 def test_question_searches_then_answers(bot, gemini):
