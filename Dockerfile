@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /usr/local/bin/uv
 
 COPY pyproject.toml ./
 RUN uv pip install --system --no-cache -r pyproject.toml
@@ -15,6 +15,9 @@ COPY Tools ./Tools
 COPY ["Explorer UI", "./Explorer UI"]
 COPY ["Knowledge Base/NASA/csv/space-medicine-ntrs-pdf-urls.csv", "./Knowledge Base/NASA/csv/"]
 COPY ["Knowledge Base/NASA/csv/external-documents-pdf-urls.csv", "./Knowledge Base/NASA/csv/"]
+
+RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
+USER appuser
 
 EXPOSE 8080
 

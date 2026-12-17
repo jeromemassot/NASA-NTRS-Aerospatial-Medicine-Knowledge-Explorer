@@ -120,10 +120,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         logger.debug('%s %s', self.address_string(), fmt % args)
 
-    def send(self, body: bytes, ctype: str, status: int = 200) -> None:
+    def send(self, body: bytes, ctype: str, status: int = 200, *, no_cache: bool = False) -> None:
         self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
+        if no_cache:
+            self.send_header('Cache-Control', 'no-cache')
         self.end_headers()
         self.wfile.write(body)
 
@@ -256,11 +258,11 @@ class Handler(BaseHTTPRequestHandler):
         elif m := re.fullmatch(r'/chat/([0-9a-f]{32})\.json', path):
             self.send_json(bot.store.messages(m.group(1)) if bot else [])
         elif path == '/':
-            self.send((STATIC_DIR / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+            self.send((STATIC_DIR / 'index.html').read_bytes(), 'text/html; charset=utf-8', no_cache=True)
         elif path == '/styles.css':
-            self.send((STATIC_DIR / 'styles.css').read_bytes(), 'text/css; charset=utf-8')
+            self.send((STATIC_DIR / 'styles.css').read_bytes(), 'text/css; charset=utf-8', no_cache=True)
         elif path == '/app.js':
-            self.send((STATIC_DIR / 'app.js').read_bytes(), 'application/javascript; charset=utf-8')
+            self.send((STATIC_DIR / 'app.js').read_bytes(), 'application/javascript; charset=utf-8', no_cache=True)
         elif path == '/data.json':
             self.send_data_json()
         elif m := re.fullmatch(r'/features/(\d+)\.json', path):
