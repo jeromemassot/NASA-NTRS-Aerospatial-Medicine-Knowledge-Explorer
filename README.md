@@ -46,6 +46,20 @@ A local `ExplorerServer` (`ThreadingHTTPServer`, defaulting to `http://127.0.0.1
 
 ---
 
+## Cloud Run Deployment vs. Local Application
+
+This `cloud` branch adapts the local Explorer for public deployment on **Google Cloud Run** (`us-central1`). Compared to running `Explorer UI/explorer.py` locally, the Cloud Run version introduces the following differences:
+
+- **FastAPI + Uvicorn Server (`Explorer UI/api.py`):** Replaces the local `ThreadingHTTPServer` (`127.0.0.1:8765`) with a FastAPI application served by Uvicorn on `0.0.0.0:${PORT:-8080}`, exposing `/healthz` alongside the existing API routes and static frontend (`/`).
+- **GCS-Backed Data & NumPy Index:** Instead of reading `Knowledge Base/NASA/json/documents.jsonl` and `abstracts.npz` from local disk (or rebuilding the index on startup), `data_loader.py` and `Tools/semantic_index.py` stream `documents.jsonl` and load `abstracts.npz` directly from `gs://nasa_projects/ntrs_documents/data/` via `DOCUMENTS_GCS_URI` and `INDEX_GCS_URI`.
+- **Read-Only Configuration (`READ_ONLY_SETTINGS=1`):** Environment variables replace the `.env` file. `GET /settings.json`, `POST /settings`, and `POST /local-models` return `403` (preventing config mutation and SSRF), and the UI hides the `⚙` Settings icon.
+- **Ephemeral & Isolated Chat Sessions:** Conversations are stored in `/tmp/chat_sessions.db` (`CHAT_DB_PATH`, per-instance and non-persistent across restarts). In read-only/public mode, `GET /chat/sessions.json` only returns sessions matching the caller's `?ids=...` list from browser `localStorage`, preventing cross-user session leakage.
+- **Public Endpoint Guardrails:** `POST /chat` enforces `MAX_BODY_BYTES` (`2_000_000`), `MAX_CHAT_IDS` (`50_000`), and per-IP sliding-window rate limiting (`CHAT_RATE_LIMIT_PER_MIN`, default `20/min`).
+- **Theme Switcher:** Includes a `System` / `Light` / `Dark` icon switcher in the top toolbar (persisted in `localStorage`).
+- **Container & IaC Artifacts:** Adds [`Dockerfile`](Dockerfile) (non-root `appuser`), [`infra/terraform/`](infra/terraform/) (GCS remote state at `gs://nasa_projects/terraform`, `nasa` Artifact Registry repo, service account IAM, and public Cloud Run v2 service), and [`deploy/`](deploy/) Cloud Build & deployment scripts.
+
+---
+
 ## Getting Started
 
 ### Prerequisites
