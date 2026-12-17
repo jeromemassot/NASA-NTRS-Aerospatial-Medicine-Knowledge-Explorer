@@ -254,16 +254,6 @@
   <footer>NASA NTRS Space Medicine Knowledge Base &amp; Explorer</footer>
 
   <script>
-    // Target URL of the IAP-protected Cloud Run Explorer service behind the Load Balancer.
-    // Override via ?app=https://... or edit this constant before uploading to the GCS landing bucket.
-    const DEFAULT_APP_URL = '/app/';
-    const appParam = new URLSearchParams(location.search).get('app');
-    if (appParam && /^(\/|https:\/\/)/.test(appParam)) {
-      document.getElementById('launchBtn').setAttribute('href', appParam);
-    } else {
-      document.getElementById('launchBtn').setAttribute('href', DEFAULT_APP_URL);
-    }
-
     // Theme management (shared 'theme' localStorage key with Explorer UI)
     const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
     function applyTheme(choice) {
