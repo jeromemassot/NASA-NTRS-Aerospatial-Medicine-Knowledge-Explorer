@@ -5,6 +5,7 @@ space medicine are answered directly. For the others, the SEMANTIC_TOP_K (.env) 
 abstracts are retrieved and given to Gemini as context. Conversations are stored by session id in SQLite.
 """
 import json
+import os
 import sqlite3
 import urllib.error
 import urllib.request
@@ -18,7 +19,9 @@ from typing import Any
 import settings
 from semantic_index import SemanticIndex, get_client
 
-DB_PATH = Path(__file__).resolve().parent.parent / 'Explorer UI' / 'chat_sessions.db'
+DB_PATH = Path(
+    os.environ.get('CHAT_DB_PATH') or (Path(__file__).resolve().parent.parent / 'Explorer UI' / 'chat_sessions.db')
+)
 MODEL = 'gemini-4-hydrogen'
 THINKING_LEVEL = 'low'
 HISTORY_MESSAGES = 20  # previous messages (questions and answers) sent back to the model

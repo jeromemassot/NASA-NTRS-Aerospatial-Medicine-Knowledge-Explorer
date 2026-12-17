@@ -1,0 +1,235 @@
+"""FastAPI backend and static frontend host for the NASA NTRS Space Medicine Explorer.
+
+Designed for Google Cloud Run (single-service deployment): loads documents and the
+NumPy semantic index from GCS (or local disk) at startup, exposes the JSON/NDJSON
+API, and serves the static Explorer UI at /.
+"""
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+import sys
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+
+EXPLORER_DIR = Path(__file__).resolve().parent
+TOOLS_DIR = EXPLORER_DIR.parent / 'Tools'
+if str(EXPLORER_DIR) not in sys.path:
+    sys.path.insert(0, str(EXPLORER_DIR))
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.append(str(TOOLS_DIR))
+
+import explorer  # noqa: E402
+from ntrs import PDF_DIR  # noqa: E402
+
+STATIC_DIR = EXPLORER_DIR / 'static'
+MAX_QUESTION_CHARS = explorer.MAX_QUESTION_CHARS
+
+
+class ChatRequest(BaseModel):
+    session: str | None = None
+    question: str
+    ids: list[str] | None = None
+
+
+class LocalModelsRequest(BaseModel):
+    url: str = ''
+    apiKey: str | None = Field(default=None)
+
+
+def _read_only_settings() -> bool:
+    return os.environ.get('READ_ONLY_SETTINGS', '').strip().lower() in ('1', 'true', 'yes')
+
+
+def _build_state() -> dict[str, Any]:
+    data, features = explorer.load_data()
+    records = data['records']
+    data_bytes = json.dumps(data, ensure_ascii=False).encode('utf-8')
+    settings_mod, bot = explorer.load_tools(records)
+    return {
+        'data_bytes': data_bytes,
+        'data_etag': f'"{hashlib.sha256(data_bytes).hexdigest()[:16]}"' if data_bytes else '',
+        'data_gzip': gzip.compress(data_bytes, compresslevel=6) if data_bytes else b'',
+        'features': features,
+        'settings': settings_mod,
+        'chatbot': bot,
+        'record_count': len(records),
+    }
+
+
+def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        if initial_state is not None:
+            data_bytes = initial_state.get('data_bytes', b'')
+            application.state.data = {
+                'data_bytes': data_bytes,
+                'data_etag': initial_state.get(
+                    'data_etag',
+                    f'"{hashlib.sha256(data_bytes).hexdigest()[:16]}"' if data_bytes else '',
+                ),
+                'data_gzip': initial_state.get(
+                    'data_gzip',
+                    gzip.compress(data_bytes, compresslevel=6) if data_bytes else b'',
+                ),
+                'features': initial_state.get('features', {}),
+                'settings': initial_state.get('settings'),
+                'chatbot': initial_state.get('chatbot'),
+                'record_count': initial_state.get('record_count', 0),
+            }
+        else:
+            application.state.data = _build_state()
+        yield
+
+    application = FastAPI(title='NASA NTRS Space Medicine Explorer', lifespan=lifespan)
+
+    @application.get('/healthz')
+    def healthz(request: Request) -> dict[str, Any]:
+        st = request.app.state.data
+        bot = st.get('chatbot')
+        return {
+            'status': 'ok',
+            'records': st.get('record_count', 0),
+            'indexed': len(bot.index.ids) if bot and getattr(bot, 'index', None) else 0,
+        }
+
+    @application.get('/data.json')
+    def get_data(request: Request) -> Response:
+        st = request.app.state.data
+        raw = st['data_bytes']
+        etag = st['data_etag']
+        if etag and request.headers.get('if-none-match') == etag:
+            return Response(status_code=304, headers={'ETag': etag, 'Cache-Control': 'no-cache'})
+        accept_enc = request.headers.get('accept-encoding', '')
+        use_gzip = bool(st['data_gzip'] and 'gzip' in accept_enc)
+        body = st['data_gzip'] if use_gzip else raw
+        headers = {'Vary': 'Accept-Encoding', 'Cache-Control': 'no-cache'}
+        if etag:
+            headers['ETag'] = etag
+        if use_gzip:
+            headers['Content-Encoding'] = 'gzip'
+        return Response(content=body, media_type='application/json', headers=headers)
+
+    @application.get('/features/{doc_id}.json')
+    def get_features(doc_id: str, request: Request) -> JSONResponse:
+        if not doc_id.isdigit():
+            raise HTTPException(status_code=404, detail='Not found')
+        feat = request.app.state.data['features'].get(doc_id)
+        if not feat:
+            raise HTTPException(status_code=404, detail='Not found')
+        return JSONResponse(content=feat)
+
+    @application.get('/chat/sessions.json')
+    def get_sessions(request: Request) -> list[dict[str, Any]]:
+        bot = request.app.state.data.get('chatbot')
+        return bot.store.sessions() if bot else []
+
+    @application.get('/chat/{session_id}.json')
+    def get_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            raise HTTPException(status_code=404, detail='Not found')
+        bot = request.app.state.data.get('chatbot')
+        return bot.store.messages(session_id) if bot else []
+
+    @application.post('/chat')
+    def post_chat(body: ChatRequest, request: Request) -> Response:
+        bot = request.app.state.data.get('chatbot')
+        if body.session is not None and not re.fullmatch(r'[0-9a-f]{32}', body.session):
+            return JSONResponse({'error': 'Invalid session'}, status_code=400)
+        if not body.question.strip() or len(body.question) > MAX_QUESTION_CHARS:
+            return JSONResponse(
+                {'error': f'Enter a question of 1 to {MAX_QUESTION_CHARS} characters.'},
+                status_code=400,
+            )
+        if bot is None:
+            return JSONResponse({'error': 'Chat is disabled: see the server logs.'}, status_code=503)
+
+        allowed = None if body.ids is None else set(body.ids)
+        try:
+            events = bot.ask(body.session, body.question.strip(), allowed)
+            first = next(events)
+        except Exception as e:
+            if type(e).__name__ == 'NoAbstracts':
+                return JSONResponse({'error': str(e)}, status_code=400)
+            logger.exception('Chat failed: %s', e)
+            return JSONResponse({'error': explorer.chat_error(e)}, status_code=502)
+
+        def ndjson_stream() -> Iterator[bytes]:
+            yield json.dumps(first, ensure_ascii=False).encode('utf-8') + b'\n'
+            try:
+                for event in events:
+                    yield json.dumps(event, ensure_ascii=False).encode('utf-8') + b'\n'
+            except Exception as e:
+                logger.exception('Chat failed: %s', e)
+                yield json.dumps({'error': explorer.chat_error(e)}, ensure_ascii=False).encode('utf-8') + b'\n'
+
+        return StreamingResponse(
+            ndjson_stream(),
+            media_type='application/x-ndjson; charset=utf-8',
+            headers={'Cache-Control': 'no-store'},
+        )
+
+    @application.get('/settings.json')
+    def get_settings(request: Request) -> Response:
+        settings_mod = request.app.state.data.get('settings')
+        if not settings_mod:
+            return JSONResponse({'error': 'Settings are unavailable.'}, status_code=503)
+        return JSONResponse(settings_mod.describe())
+
+    @application.post('/settings')
+    def post_settings(body: dict[str, Any], request: Request) -> Response:
+        if _read_only_settings():
+            return JSONResponse({'error': 'Settings are read-only in this deployment.'}, status_code=403)
+        settings_mod = request.app.state.data.get('settings')
+        if settings_mod is None:
+            return JSONResponse({'error': 'Settings are unavailable.'}, status_code=503)
+        try:
+            settings_mod.update(body)
+            return JSONResponse(settings_mod.describe())
+        except (ValueError, OSError) as e:
+            return JSONResponse({'error': str(e)}, status_code=400)
+
+    @application.post('/local-models')
+    def post_local_models(body: LocalModelsRequest, request: Request) -> Response:
+        settings_mod = request.app.state.data.get('settings')
+        url = body.url.strip()
+        if not url:
+            return JSONResponse({'models': []})
+        try:
+            if settings_mod is not None:
+                url = settings_mod.validate_url(url)
+            api_key = (body.apiKey or '').strip()
+            if not api_key and settings_mod is not None:
+                api_key = settings_mod.get_optional(settings_mod.LOCAL_MODEL_API_KEY)
+            from chatbot import list_local_models
+            return JSONResponse({'models': list_local_models(url, api_key.strip())})
+        except ValueError as e:
+            return JSONResponse({'error': str(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({'error': f'Could not list models: {e}'}, status_code=502)
+
+    @application.get('/pdf/{doc_id}.pdf')
+    def get_pdf(doc_id: str) -> Response:
+        if not doc_id.isdigit():
+            raise HTTPException(status_code=404, detail='Not found')
+        pdf = PDF_DIR / f'{doc_id}.pdf'
+        if not pdf.is_file():
+            raise HTTPException(status_code=404, detail='Not found')
+        return FileResponse(pdf, media_type='application/pdf')
+
+    application.mount('/', StaticFiles(directory=STATIC_DIR, html=True), name='static')
+    return application
+
+
+app = create_app()

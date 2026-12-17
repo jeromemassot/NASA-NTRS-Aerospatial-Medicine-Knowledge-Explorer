@@ -3,12 +3,14 @@ name = "spatial-medicine"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.115.0",
     "google-cloud-storage>=3.18.0",
     "google-genai>=3.8.0",
     "pandas>=3.1.2",
     "python-dotenv>=1.2.4",
     "scikit-learn>=1.10.0",
     "tqdm>=4.70.1",
+    "uvicorn[standard]>=0.32.0",
 ]
 
 [dependency-groups]

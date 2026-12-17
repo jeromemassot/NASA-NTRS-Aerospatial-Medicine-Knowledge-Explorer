@@ -113,3 +113,40 @@ def test_main(write_documents, query, monkeypatch, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[1] == '1.000  2'
     assert len(lines) == 3  # SEMANTIC_TOP_K is 2
+
+
+def test_load_index_from_gcs(monkeypatch):
+    import io
+
+    from google.cloud import storage
+
+    buf = io.BytesIO()
+    vecs = np.stack([axis(0), axis(1)])
+    np.savez(buf, ids=np.array(['1', '2']), vectors=vecs, stamp=np.array('gcs'))
+    payload = buf.getvalue()
+
+    class FakeBlob:
+        def download_as_bytes(self):
+            return payload
+
+    class FakeBucket:
+        def blob(self, name):
+            assert name == 'ntrs_documents/data/abstracts.npz'
+            return FakeBlob()
+
+    class FakeClient:
+        def bucket(self, name):
+            assert name == 'nasa_projects'
+            return FakeBucket()
+
+    monkeypatch.setattr(storage, 'Client', lambda: FakeClient())
+    monkeypatch.setenv('INDEX_GCS_URI', 'gs://nasa_projects/ntrs_documents/data/abstracts.npz')
+    monkeypatch.setattr(
+        semantic_index,
+        'build_index',
+        lambda: pytest.fail('should not rebuild when INDEX_GCS_URI is set'),
+    )
+
+    ids, loaded = semantic_index.load_index()
+    assert ids == ['1', '2']
+    assert np.allclose(loaded, vecs)

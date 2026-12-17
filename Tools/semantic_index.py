@@ -11,6 +11,7 @@ Usage:
     python Tools/semantic_index.py                       # build or refresh the index
     python Tools/semantic_index.py "bone loss in orbit"  # search it
 """
+import io
 import json
 import os
 import sys
@@ -65,8 +66,22 @@ def build_index() -> tuple[list[str], np.ndarray]:
     return ids, vectors
 
 
+def load_index_from_gcs(gcs_uri: str) -> tuple[list[str], np.ndarray]:
+    """Download and load (ids, vectors) from a gs://bucket/path .npz object."""
+    if not gcs_uri.startswith('gs://') or '/' not in gcs_uri[5:]:
+        raise ValueError(f'Invalid GCS URI: {gcs_uri}')
+    bucket_name, blob_name = gcs_uri[5:].split('/', 1)
+    from google.cloud import storage
+    blob = storage.Client().bucket(bucket_name).blob(blob_name)
+    with np.load(io.BytesIO(blob.download_as_bytes())) as data:
+        return data['ids'].tolist(), data['vectors']
+
+
 def load_index() -> tuple[list[str], np.ndarray]:
-    """Return (ids, vectors), rebuilding the index if it is missing or out of date."""
+    """Return (ids, vectors), loading from INDEX_GCS_URI if set, else local INDEX_PATH."""
+    gcs_uri = os.environ.get('INDEX_GCS_URI', '').strip()
+    if gcs_uri:
+        return load_index_from_gcs(gcs_uri)
     if INDEX_PATH.exists():
         with np.load(INDEX_PATH) as data:
             if str(data['stamp']) == source_stamp():

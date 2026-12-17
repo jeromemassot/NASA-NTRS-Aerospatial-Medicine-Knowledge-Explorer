@@ -2,6 +2,7 @@
 import csv
 import json
 import logging
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -52,17 +53,34 @@ def classify_external(external: dict[str, str], records: list[dict[str, Any]]) -
     return kinds
 
 
+def _iter_document_lines(
+    lines: Iterator[str],
+    source_name: str,
+) -> Iterator[dict[str, Any]]:
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            # parse_constant: missing abstracts are NaN, which browsers reject in JSON.
+            yield json.loads(EMBEDDING_RE.sub(r'\1null', line), parse_constant=lambda _: None)
+        except ValueError as e:
+            logger.warning('%s line %d skipped (%s).', source_name, n, e)
+
+
 def read_documents(documents_path: Path = DOCUMENTS_PATH) -> Iterator[dict[str, Any]]:
-    """Yield the documents of documents.jsonl, without their embeddings."""
+    """Yield the documents of documents.jsonl (from DOCUMENTS_GCS_URI or local disk), without embeddings."""
+    gcs_uri = os.environ.get('DOCUMENTS_GCS_URI', '').strip()
+    if gcs_uri and documents_path == DOCUMENTS_PATH:
+        if not gcs_uri.startswith('gs://') or '/' not in gcs_uri[5:]:
+            raise ValueError(f'Invalid GCS URI: {gcs_uri}')
+        bucket_name, blob_name = gcs_uri[5:].split('/', 1)
+        from google.cloud import storage
+        blob = storage.Client().bucket(bucket_name).blob(blob_name)
+        with blob.open('rt', encoding='utf-8') as f:
+            yield from _iter_document_lines(f, gcs_uri)
+        return
     with documents_path.open(encoding='utf-8') as f:
-        for n, line in enumerate(f, 1):
-            if not line.strip():
-                continue
-            try:
-                # parse_constant: missing abstracts are NaN, which browsers reject in JSON.
-                yield json.loads(EMBEDDING_RE.sub(r'\1null', line), parse_constant=lambda _: None)
-            except ValueError as e:
-                logger.warning('%s line %d skipped (%s).', documents_path.name, n, e)
+        yield from _iter_document_lines(f, documents_path.name)
 
 
 def extract_features(doc: dict[str, Any]) -> dict[str, Any]:
