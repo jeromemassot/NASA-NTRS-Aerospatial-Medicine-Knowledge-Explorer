@@ -1,0 +1,21 @@
+.venv/
+.git/
+.github/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+**/__pycache__/
+*.pyc
+.coverage
+.env
+Tests/
+Notebooks/
+infra/
+deploy/
+Explorer UI/chat_sessions.db
+Knowledge Base/NASA/pdf/
+Knowledge Base/NASA/index/
+Knowledge Base/NASA/json/
+Knowledge Base/NASA/csv/space-medicine-ntrs-clean.csv
+Knowledge Base/NASA/csv/external-documents.csv
+Knowledge Base/NASA/*.log

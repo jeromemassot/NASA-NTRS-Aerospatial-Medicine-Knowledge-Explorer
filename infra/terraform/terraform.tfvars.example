@@ -1,0 +1,8 @@
+project_id         = "your-gcp-project-id"
+region             = "us-central1"
+vertex_location    = "us"
+gcs_bucket         = "nasa_projects"
+gcs_data_prefix    = "ntrs_documents/data"
+artifact_repo_name = "nasa"
+service_name       = "spatial-medicine-explorer"
+semantic_top_k     = 10

@@ -27,3 +27,12 @@ Knowledge Base/
 *.db
 *.part
 *.tmp
+
+# Terraform state & local vars
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan
+*.tfplan
