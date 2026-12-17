@@ -71,3 +71,22 @@ def test_read_only_settings(monkeypatch):
     with make_client(settings=fake_settings) as client:
         assert client.get('/settings.json').status_code == 403
         assert client.post('/settings', json={'SEMANTIC_TOP_K': '5'}).status_code == 403
+        assert client.post('/local-models', json={'url': 'http://169.254.169.254/'}).status_code == 403
+
+
+def test_public_session_isolation_and_chat_limits(collection, gemini, monkeypatch):
+    records = explorer.load_data()[0]['records']
+    bot = chatbot.Chatbot({r['id']: r for r in records})
+    sid_a = 'a' * 32
+    sid_b = 'b' * 32
+    bot.store.add_turn(sid_a, 'Q1', 'A1', [], title='Topic A')
+    bot.store.add_turn(sid_b, 'Q2', 'A2', [], title='Topic B')
+
+    monkeypatch.setenv('READ_ONLY_SETTINGS', '1')
+    with make_client(chatbot=bot, record_count=len(records)) as client:
+        assert client.get('/chat/sessions.json').json() == []
+        listed = client.get(f'/chat/sessions.json?ids={sid_a}').json()
+        assert [s['id'] for s in listed] == [sid_a]
+
+        too_many = client.post('/chat', json={'question': 'Hi', 'ids': ['1'] * (api.MAX_CHAT_IDS + 1)})
+        assert too_many.status_code == 400

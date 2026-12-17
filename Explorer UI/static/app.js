@@ -163,15 +163,15 @@ function showDetail(id) {
     $('detail').innerHTML = `<div style="text-align:right"><button id="close">✕</button></div>
       <h2>${esc(titleOf(id))}</h2><div class="meta">${esc(id)} · ${isEvent(id) ? 'event / proceedings volume — not in the collection, linked from the papers presented there'
         : hasLocalPdf(id) ? 'external document — not in the collection' : 'other doc not found — not in the collection, no PDF found'}</div>
-      <p>${[`<a href="https://ntrs.nasa.gov/citations/${esc(id)}" target="_blank">NTRS record</a>`,
-        EXT_PDF[id] && EXT_PDF[id].url ? `<a href="${esc(EXT_PDF[id].url)}" target="_blank">Remote PDF</a>` : '',
+      <p>${[`<a href="https://ntrs.nasa.gov/citations/${esc(id)}" target="_blank" rel="noopener noreferrer">NTRS record</a>`,
+        EXT_PDF[id] && EXT_PDF[id].url ? `<a href="${esc(EXT_PDF[id].url)}" target="_blank" rel="noopener noreferrer">Remote PDF</a>` : '',
         hasLocalPdf(id) || (EXT_PDF[id] && EXT_PDF[id].url) ? '' : '<span class="chip">no PDF found</span>'].filter(Boolean).join(' · ')}</p>${relatedHtml(id)}`;
     $('detail').classList.add('open');
     $('close').onclick = closeDetail;
     return;
   }
-  const links = [`<a href="${esc(r.recordUrl)}" target="_blank">NTRS record</a>`];
-  if (r.pdfUrl) links.push(`<a href="${esc(r.pdfUrl)}" target="_blank">Remote PDF</a>`);
+  const links = [`<a href="${esc(r.recordUrl)}" target="_blank" rel="noopener noreferrer">NTRS record</a>`];
+  if (r.pdfUrl) links.push(`<a href="${esc(r.pdfUrl)}" target="_blank" rel="noopener noreferrer">Remote PDF</a>`);
   $('detail').innerHTML = `<div style="text-align:right"><button id="close">✕</button></div>
     <h2>${esc(r.title)}</h2>
     <div class="meta">${esc(r.type)} · ${esc(r.date || 'no date')} · ${esc(r.id)}</div>
@@ -656,9 +656,15 @@ function addMsg(cls, html) {
   const el = document.createElement('div'); el.className = 'msg ' + cls; el.innerHTML = html;
   $('msgs').append(el); el.scrollIntoView({block: cls === 'model' ? 'start' : 'end'}); return el;
 }
+function rememberSession(id) {
+  if (!id) return;
+  const known = JSON.parse(localStorage.getItem('chatSessions') || '[]');
+  if (!known.includes(id)) localStorage.setItem('chatSessions', JSON.stringify([id, ...known].slice(0, 50)));
+}
 function setSession(id) {
   session = id;
-  if (id) localStorage.setItem('chatSession', id); else localStorage.removeItem('chatSession');
+  if (id) { localStorage.setItem('chatSession', id); rememberSession(id); }
+  else localStorage.removeItem('chatSession');
 }
 // The filters on the left also limit the abstracts the chat can retrieve.
 function showChatScope() {
@@ -668,7 +674,9 @@ function showChatScope() {
 }
 async function loadSessions() {
   let list = [];
-  try { const res = await fetch('chat/sessions.json'); if (res.ok) list = await res.json(); } catch (e) { return; }
+  const known = JSON.parse(localStorage.getItem('chatSessions') || '[]');
+  const qs = known.length ? `?ids=${encodeURIComponent(known.join(','))}` : '';
+  try { const res = await fetch(`chat/sessions.json${qs}`); if (res.ok) list = await res.json(); } catch (e) { return; }
   $('sessions').innerHTML = `<option value="">${list.length ? 'Past sessions…' : 'No past sessions'}</option>` + list.map(s => {
     const title = s.title.length > 60 ? s.title.slice(0, 57) + '…' : s.title;
     return `<option value="${esc(s.id)}">${esc(new Date(s.updated.replace(' ', 'T') + 'Z').toLocaleDateString())} · ${esc(title)}</option>`; }).join('');
@@ -743,6 +751,7 @@ async function sendChat() {
       }
     }
     if (!saved) throw new Error('The connection was lost before the end of the answer.');
+    rememberSession(saved);
     loadSessions();
     if (run !== chatRun) return;
     setSession(saved);

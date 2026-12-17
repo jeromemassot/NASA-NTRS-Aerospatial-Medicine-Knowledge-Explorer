@@ -11,6 +11,9 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
+from collections import defaultdict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -35,6 +38,9 @@ from ntrs import PDF_DIR  # noqa: E402
 
 STATIC_DIR = EXPLORER_DIR / 'static'
 MAX_QUESTION_CHARS = explorer.MAX_QUESTION_CHARS
+MAX_CHAT_IDS = 50_000
+MAX_BODY_BYTES = explorer.MAX_BODY_BYTES
+CHAT_RATE_LIMIT_PER_MIN = int(os.environ.get('CHAT_RATE_LIMIT_PER_MIN', '20'))
 
 
 class ChatRequest(BaseModel):
@@ -93,6 +99,24 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         yield
 
     application = FastAPI(title='NASA NTRS Space Medicine Explorer', lifespan=lifespan)
+    rate_lock = threading.Lock()
+    rate_hits: dict[str, list[float]] = defaultdict(list)
+
+    def _check_rate_limit(request: Request) -> bool:
+        if CHAT_RATE_LIMIT_PER_MIN <= 0:
+            return True
+        fwd = request.headers.get('x-forwarded-for', '')
+        ip = fwd.split(',')[0].strip() if fwd else (request.client.host if request.client else 'unknown')
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with rate_lock:
+            hits = [t for t in rate_hits[ip] if t > cutoff]
+            if len(hits) >= CHAT_RATE_LIMIT_PER_MIN:
+                rate_hits[ip] = hits
+                return False
+            hits.append(now)
+            rate_hits[ip] = hits
+            return True
 
     @application.get('/healthz')
     def healthz(request: Request) -> dict[str, Any]:
@@ -131,9 +155,17 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         return JSONResponse(content=feat)
 
     @application.get('/chat/sessions.json')
-    def get_sessions(request: Request) -> list[dict[str, Any]]:
+    def get_sessions(request: Request, ids: str | None = None) -> list[dict[str, Any]]:
         bot = request.app.state.data.get('chatbot')
-        return bot.store.sessions() if bot else []
+        if not bot:
+            return []
+        sessions = bot.store.sessions()
+        if _read_only_settings():
+            if not ids:
+                return []
+            allowed_ids = {s for s in ids.split(',') if re.fullmatch(r'[0-9a-f]{32}', s)}
+            return [s for s in sessions if s['id'] in allowed_ids]
+        return sessions
 
     @application.get('/chat/{session_id}.json')
     def get_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
@@ -144,9 +176,16 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
 
     @application.post('/chat')
     def post_chat(body: ChatRequest, request: Request) -> Response:
+        cl = request.headers.get('content-length', '')
+        if cl.isdigit() and int(cl) > MAX_BODY_BYTES:
+            return JSONResponse({'error': 'Request body too large'}, status_code=413)
+        if not _check_rate_limit(request):
+            return JSONResponse({'error': 'Too many requests. Wait a minute and try again.'}, status_code=429)
         bot = request.app.state.data.get('chatbot')
         if body.session is not None and not re.fullmatch(r'[0-9a-f]{32}', body.session):
             return JSONResponse({'error': 'Invalid session'}, status_code=400)
+        if body.ids is not None and len(body.ids) > MAX_CHAT_IDS:
+            return JSONResponse({'error': 'Too many document IDs in filter'}, status_code=400)
         if not body.question.strip() or len(body.question) > MAX_QUESTION_CHARS:
             return JSONResponse(
                 {'error': f'Enter a question of 1 to {MAX_QUESTION_CHARS} characters.'},
@@ -204,6 +243,8 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
 
     @application.post('/local-models')
     def post_local_models(body: LocalModelsRequest, request: Request) -> Response:
+        if _read_only_settings():
+            return JSONResponse({'error': 'Local model discovery is disabled in this deployment.'}, status_code=403)
         settings_mod = request.app.state.data.get('settings')
         url = body.url.strip()
         if not url:
