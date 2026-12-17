@@ -182,6 +182,8 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
 
     @application.get('/settings.json')
     def get_settings(request: Request) -> Response:
+        if _read_only_settings():
+            return JSONResponse({'error': 'Settings are read-only in this deployment.'}, status_code=403)
         settings_mod = request.app.state.data.get('settings')
         if not settings_mod:
             return JSONResponse({'error': 'Settings are unavailable.'}, status_code=503)

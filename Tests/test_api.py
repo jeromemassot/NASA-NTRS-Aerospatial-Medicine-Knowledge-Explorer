@@ -69,5 +69,5 @@ def test_read_only_settings(monkeypatch):
     fake_settings = SimpleNamespace(describe=lambda: [{'name': 'SEMANTIC_TOP_K', 'value': '10'}], update=lambda b: None)
     monkeypatch.setenv('READ_ONLY_SETTINGS', '1')
     with make_client(settings=fake_settings) as client:
-        assert client.get('/settings.json').status_code == 200
+        assert client.get('/settings.json').status_code == 403
         assert client.post('/settings', json={'SEMANTIC_TOP_K': '5'}).status_code == 403

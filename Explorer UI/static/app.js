@@ -765,6 +765,7 @@ $('msgs').addEventListener('click', e => { const a = e.target.closest('[data-got
 
 /* ---------------- Settings (.env) ---------------- */
 let SETTINGS = [];
+fetch('settings.json').then(res => { if (res.status === 403 && $('settings')) $('settings').remove(); }).catch(() => {});
 $('settings').onclick = async () => {
   $('setMsg').textContent = ''; $('setFields').innerHTML = ''; $('setSave').disabled = true; $('setDlg').showModal();
   try {
