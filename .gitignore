@@ -27,3 +27,12 @@ Knowledge Base/
 *.db
 *.part
 *.tmp
+
+# Terraform state & local vars (ignored when switching from cloud branch)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan
+*.tfplan
