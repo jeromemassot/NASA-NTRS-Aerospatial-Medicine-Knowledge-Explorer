@@ -34,9 +34,10 @@ fetch('data.json').then(r => r.json()).then(d => {
   $('types').innerHTML = Object.entries(tc).sort((a,b) => b[1]-a[1]).map(([t,n]) =>
     `<label><span><input type="checkbox" value="${esc(t)}" checked> ${esc(t.replace(/_/g,' ').toLowerCase())}</span><span class="n">${n}</span></label>`).join('');
   $('subj').innerHTML += Object.entries(sc).sort((a,b) => b[1]-a[1]).map(([s,n]) => `<option value="${esc(s)}">${esc(s)} (${n})</option>`).join('');
-  apply(); openSession(session); loadSessions();
+  apply(); openSession(session); loadSessions(); openGrSession(grSession); loadGrSessions();
   const hash = new URLSearchParams(location.hash.slice(1));  // e.g. #graph&id=19760019711
   if (hash.has('graph')) setMode('graph');
+  else if (hash.has('graphrag')) setMode('graphrag');
   if (hash.get('id')) { $('findId').value = hash.get('id'); findDocument(hash.get('id')); }
 });
 
@@ -206,10 +207,20 @@ $('detail').addEventListener('click', e => {
 
 function setMode(m) {
   mode = m;
-  $('tabTable').classList.toggle('on', m === 'table'); $('tabGraph').classList.toggle('on', m === 'graph');
+  $('tabTable').classList.toggle('on', m === 'table');
+  $('tabGraph').classList.toggle('on', m === 'graph');
+  $('tabGraphRag').classList.toggle('on', m === 'graphrag');
   document.querySelector('.tablewrap').style.display = m === 'table' ? '' : 'none';
   $('split').style.display = m === 'graph' ? 'flex' : 'none';
+  $('graphragWrap').style.display = m === 'graphrag' ? 'flex' : 'none';
   if (m === 'graph') { setChatShare(chatShare); $('msgs').scrollTop = $('msgs').scrollHeight; }
+  if (m === 'graphrag') {
+    setGrChatShare(grChatShare);
+    $('grMsgs').scrollTop = $('grMsgs').scrollHeight;
+    grFit();
+    grDraw();
+    $('grQ').focus();
+  }
   $('pager').style.visibility = m === 'table' ? '' : 'hidden';
   if (m === 'graph') buildGraph();
 }
@@ -535,6 +546,7 @@ function nodeAt(mx, my) {
   ['gChat', 'gExt', 'gNbr', 'gIso'].forEach(id => $(id).addEventListener('change', buildGraph));
   $('tabTable').onclick = () => setMode('table');
   $('tabGraph').onclick = () => setMode('graph');
+  $('tabGraphRag').onclick = () => setMode('graphrag');
 })();
 
 function exportCsv() {
@@ -638,20 +650,51 @@ function findDocument(input) {
 let session = localStorage.getItem('chatSession'), chatRun = 0;  // chatRun: ignores replies to a session that was left
 const CHAT_INTRO = '<div class="msg wait">Ask a question to start. Follow-up questions keep the context of the session.</div>';
 
-// Answers use paragraphs, "- " lists, **bold** and document IDs, which become links to the detail panel.
+// Render Markdown (headings, horizontal rules, ul/ol lists, bold, italic, inline code) and clickable document IDs.
 function answerHtml(text) {
-  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>')
     .replace(/\b\d{11}\b/g, id => BYID.has(id) ? `<a href="#" data-goto="${id}" title="${esc(titleOf(id))}">${id}</a>` : id);
-  let html = '', list = false;
+
+  let html = '', listTag = null;
+  const closeList = () => { if (listTag) { html += `</${listTag}>`; listTag = null; } };
+
   for (const line of text.split('\n')) {
-    const item = line.match(/^\s*[-*•]\s+(.*)/);
-    if (!!item !== list && (item || line.trim())) { html += item ? '<ul>' : '</ul>'; list = !!item; }
-    if (item) html += `<li>${inline(item[1])}</li>`; else if (line.trim()) html += `<p>${inline(line)}</p>`;
+    const trimmed = line.trim();
+    if (!trimmed) { closeList(); continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) { closeList(); html += '<hr>'; continue; }
+    const heading = trimmed.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      closeList();
+      const lvl = heading[1].length;
+      html += `<h${lvl}>${inline(heading[2])}</h${lvl}>`;
+      continue;
+    }
+    const ulItem = line.match(/^\s*[-*•]\s+(.*)$/);
+    if (ulItem) {
+      if (listTag !== 'ul') { closeList(); html += '<ul>'; listTag = 'ul'; }
+      html += `<li>${inline(ulItem[1])}</li>`;
+      continue;
+    }
+    const olItem = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (olItem) {
+      if (listTag !== 'ol') { closeList(); html += '<ol>'; listTag = 'ol'; }
+      html += `<li>${inline(olItem[1])}</li>`;
+      continue;
+    }
+    closeList();
+    html += `<p>${inline(trimmed)}</p>`;
   }
-  return html + (list ? '</ul>' : '');
+  closeList();
+  return html;
 }
-const sourcesHtml = s => s.length ? `<details><summary>${plural(s.length, 'abstract')} retrieved</summary><ul>${s.map(d =>
-  `<li><a href="#" data-goto="${esc(d.id)}">${esc(d.title)}</a> · ${d.year ?? 'no date'} · similarity ${d.score.toFixed(3)}</li>`).join('')}</ul></details>` : '';
+const sourcesHtml = s => s.length ? `<details><summary>${plural(s.length, 'abstract')} retrieved</summary><ul>${s.map(d => {
+  const year = d.year ?? BYID.get(d.id)?.year ?? 'no date';
+  const score = typeof d.score === 'number' ? ` · similarity ${d.score.toFixed(3)}` : '';
+  return `<li><a href="#" data-goto="${esc(d.id)}">${esc(d.title)}</a> · ${esc(String(year))}${score}</li>`;
+}).join('')}</ul></details>` : '';
 function addMsg(cls, html) {
   const el = document.createElement('div'); el.className = 'msg ' + cls; el.innerHTML = html;
   $('msgs').append(el); el.scrollIntoView({block: cls === 'model' ? 'start' : 'end'}); return el;
@@ -771,6 +814,370 @@ $('chatQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftK
 $('newSession').onclick = () => { openSession(null); $('chatQ').value = ''; $('chatQ').focus(); };
 $('sessions').addEventListener('change', () => { openSession($('sessions').value || null); $('chatQ').focus(); });
 $('msgs').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); centerOn(a.dataset.goto); } });
+
+/* ---------------- GraphRAG Chat (ADK Agents + Dynamic Spanner Graph) ---------------- */
+const GRAPHRAG_INTRO = '<div class="msg wait">Ask a space medicine question — the ADK multi-agent pipeline will search Spanner Graph (Documents + Atomic Facts) and synthesize a grounded answer.</div>';
+let grSession = localStorage.getItem('graphragSession') || null, grChatRun = 0;
+let grChatShare = +localStorage.getItem('grChatShare') || CHAT_SHARE;
+const setGrSession = id => { grSession = id; id ? localStorage.setItem('graphragSession', id) : localStorage.removeItem('graphragSession'); };
+
+function setGrChatShare(share) {
+  const h = $('graphragWrap').clientHeight; if (!h) return;
+  const px = Math.max(Math.min(CHAT_MIN, h / 2), Math.min(h - $('grDivider').offsetHeight - GRAPH_MIN, share * h));
+  $('grChat').style.height = px + 'px';
+  $('grDivider').setAttribute('aria-valuenow', Math.round(px / h * 100));
+  if (!GRG.userView) grFit();
+  grDraw();
+}
+(() => {
+  let drag = null;
+  $('grDivider').addEventListener('pointerdown', e => {
+    e.preventDefault(); $('grDivider').setPointerCapture(e.pointerId); drag = e.pointerId; document.body.style.userSelect = 'none';
+  });
+  $('grDivider').addEventListener('pointermove', e => {
+    if (e.pointerId !== drag) return;
+    const rect = $('graphragWrap').getBoundingClientRect();
+    if (rect.height) { grChatShare = Math.max(0.15, Math.min(0.85, (rect.bottom - e.clientY) / rect.height)); setGrChatShare(grChatShare); }
+  });
+  const end = e => { if (e.pointerId !== drag) return; drag = null; document.body.style.userSelect = ''; localStorage.setItem('grChatShare', grChatShare.toFixed(3)); };
+  $('grDivider').addEventListener('pointerup', end); $('grDivider').addEventListener('pointercancel', end);
+  $('grDivider').addEventListener('dblclick', () => { grChatShare = CHAT_SHARE; setGrChatShare(grChatShare); localStorage.removeItem('grChatShare'); });
+})();
+
+const GRG = { nodes: [], nodeMap: new Map(), edges: [], edgeSet: new Set(), tx: 0, ty: 0, scale: 1, hover: -1, drag: -1, pan: null, anim: 0, userView: false };
+const grCanvas = $('grCanvas'), grCtx = grCanvas.getContext('2d');
+const grScreenToWorld = (x, y) => [(x - GRG.tx) / GRG.scale, (y - GRG.ty) / GRG.scale];
+
+function grLegend() {
+  $('grLegend').innerHTML =
+    `<span><i style="background:#1d4ed8"></i>Document (click for details)</span>` +
+    `<span><i style="background:#059669"></i>Atomic Fact (vector search)</span>` +
+    `<span><i style="background:#d97706"></i>Atomic Fact (graph hop)</span>`;
+  $('grLegend').style.display = 'flex';
+}
+grLegend();
+
+function grReset() {
+  cancelAnimationFrame(GRG.anim); GRG.anim = 0;
+  GRG.nodes = []; GRG.nodeMap.clear(); GRG.edges = []; GRG.edgeSet.clear();
+  GRG.hover = -1; GRG.drag = -1; GRG.userView = false;
+  $('grEmpty').style.display = 'flex';
+  $('grStats').textContent = '';
+  grDraw();
+}
+
+function grEnsureNode(key, data) {
+  if (GRG.nodeMap.has(key)) return GRG.nodeMap.get(key);
+  const idx = GRG.nodes.length;
+  const angle = idx * 2.39996;
+  const r = 45 + Math.sqrt(idx + 1) * 32;
+  const node = { key, x: Math.cos(angle) * r, y: Math.sin(angle) * r, vx: 0, vy: 0, ...data };
+  GRG.nodes.push(node);
+  GRG.nodeMap.set(key, idx);
+  return idx;
+}
+
+function grAddElements(elements) {
+  if (!elements || !elements.length) return;
+  let added = false;
+  for (const g of elements) {
+    const doc = g.document || {}, fact = g.atomic_fact || {}, method = g.retrieval_method || 'vector_search';
+    if (!doc.id || !fact.id) continue;
+    const dKey = 'doc:' + doc.id;
+    const dIdx = grEnsureNode(dKey, {
+      kind: 'document',
+      id: doc.id,
+      title: doc.title || doc.id,
+      text: doc.text || '',
+      r: 12,
+      color: '#1d4ed8',
+      method,
+    });
+    const fKey = 'fact:' + fact.id;
+    const isNewFact = !GRG.nodeMap.has(fKey);
+    const fIdx = grEnsureNode(fKey, {
+      kind: 'atomic_fact',
+      id: fact.id,
+      docId: doc.id,
+      title: fact.text || fact.id,
+      text: fact.text || '',
+      r: 6.5,
+      color: method === 'graph_hop' ? '#d97706' : '#059669',
+      method,
+    });
+    if (isNewFact) {
+      const parent = GRG.nodes[dIdx];
+      const ang = Math.random() * Math.PI * 2;
+      GRG.nodes[fIdx].x = parent.x + Math.cos(ang) * 42;
+      GRG.nodes[fIdx].y = parent.y + Math.sin(ang) * 42;
+    }
+    const eKey = `${dIdx}->${fIdx}`;
+    if (!GRG.edgeSet.has(eKey)) {
+      GRG.edgeSet.add(eKey);
+      GRG.edges.push([dIdx, fIdx, method]);
+      added = true;
+    }
+  }
+  if (added) {
+    $('grEmpty').style.display = 'none';
+    const docCount = GRG.nodes.filter(n => n.kind === 'document').length;
+    const factCount = GRG.nodes.filter(n => n.kind === 'atomic_fact').length;
+    $('grStats').textContent = `${docCount} documents · ${factCount} atomic facts · ${GRG.edges.length} links`;
+    grRunLayout(140);
+  }
+}
+
+function grAddSources(sources) {
+  if (!sources || !sources.length) return;
+  const reconstructed = [];
+  let addedDocOnly = false;
+  for (const s of sources) {
+    if (!s.id) continue;
+    if (Array.isArray(s.facts) && s.facts.length) {
+      for (const f of s.facts) {
+        reconstructed.push({
+          retrieval_method: f.method || 'vector_search',
+          document: { id: s.id, title: s.title || s.id, text: '' },
+          atomic_fact: { id: f.id, text: f.text || '' },
+        });
+      }
+    } else if (!GRG.nodeMap.has('doc:' + s.id)) {
+      grEnsureNode('doc:' + s.id, { kind: 'document', id: s.id, title: s.title || s.id, text: '', r: 12, color: '#1d4ed8', method: 'vector_search' });
+      addedDocOnly = true;
+    }
+  }
+  if (reconstructed.length) grAddElements(reconstructed);
+  else if (addedDocOnly) {
+    $('grEmpty').style.display = 'none';
+    $('grStats').textContent = `${GRG.nodes.length} documents`;
+    grRunLayout(80);
+  }
+}
+
+function grRunLayout(ticks = 140) {
+  cancelAnimationFrame(GRG.anim);
+  let left = ticks;
+  function step() {
+    const N = GRG.nodes, n = N.length;
+    if (!n) { GRG.anim = 0; return; }
+    for (let i = 0; i < n; i++) {
+      const a = N[i];
+      a.vx -= a.x * 0.004; a.vy -= a.y * 0.004;
+      for (let j = i + 1; j < n; j++) {
+        const b = N[j], dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy + 1;
+        if (d2 > 90000) continue;
+        const f = 520 / d2, d = Math.sqrt(d2);
+        a.vx -= f * dx / d; a.vy -= f * dy / d;
+        b.vx += f * dx / d; b.vy += f * dy / d;
+      }
+    }
+    for (const [i, j] of GRG.edges) {
+      const a = N[i], b = N[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const f = (d - 55) * 0.05;
+      a.vx += f * dx / d; a.vy += f * dy / d;
+      b.vx -= f * dx / d; b.vy -= f * dy / d;
+    }
+    for (let i = 0; i < n; i++) {
+      if (i === GRG.drag) continue;
+      N[i].vx *= 0.8; N[i].vy *= 0.8;
+      N[i].x += N[i].vx; N[i].y += N[i].vy;
+    }
+    if (!GRG.userView) grFit();
+    grDraw();
+    if (--left > 0) GRG.anim = requestAnimationFrame(step);
+    else GRG.anim = 0;
+  }
+  GRG.anim = requestAnimationFrame(step);
+}
+
+function grFit() {
+  const N = GRG.nodes, w = grCanvas.clientWidth, h = grCanvas.clientHeight;
+  if (!w || !h || !N.length) return;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const n of N) { x0 = Math.min(x0, n.x - 20); x1 = Math.max(x1, n.x + 20); y0 = Math.min(y0, n.y - 20); y1 = Math.max(y1, n.y + 20); }
+  const s = Math.min(2.2, Math.max(0.2, 0.82 * Math.min(w / Math.max(1, x1 - x0), h / Math.max(1, y1 - y0))));
+  GRG.scale = s; GRG.tx = w / 2 - (x0 + x1) / 2 * s; GRG.ty = h / 2 - (y0 + y1) / 2 * s;
+}
+
+function grDraw() {
+  const dpr = devicePixelRatio || 1, w = grCanvas.clientWidth, h = grCanvas.clientHeight;
+  if (!w || !h) return;
+  if (grCanvas.width !== w * dpr || grCanvas.height !== h * dpr) { grCanvas.width = w * dpr; grCanvas.height = h * dpr; }
+  grCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  grCtx.clearRect(0, 0, w, h);
+  if (!GRG.nodes.length) return;
+  grCtx.save(); grCtx.translate(GRG.tx, GRG.ty); grCtx.scale(GRG.scale, GRG.scale);
+  for (const [i, j, method] of GRG.edges) {
+    const a = GRG.nodes[i], b = GRG.nodes[j];
+    const hi = i === GRG.hover || j === GRG.hover;
+    grCtx.strokeStyle = hi ? '#0f172a' : (method === 'graph_hop' ? 'rgba(217,119,6,0.45)' : 'rgba(5,150,105,0.4)');
+    grCtx.lineWidth = (hi ? 2 : 1.1) / GRG.scale;
+    grCtx.beginPath(); grCtx.moveTo(a.x, a.y); grCtx.lineTo(b.x, b.y); grCtx.stroke();
+  }
+  for (let i = 0; i < GRG.nodes.length; i++) {
+    const n = GRG.nodes[i];
+    grCtx.beginPath(); grCtx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+    grCtx.fillStyle = n.color; grCtx.fill();
+    grCtx.strokeStyle = i === GRG.hover ? '#0f172a' : '#fff';
+    grCtx.lineWidth = (i === GRG.hover ? 2.5 : 1.4) / GRG.scale;
+    grCtx.stroke();
+    if (n.kind === 'document' && (GRG.scale > 0.45 || i === GRG.hover)) {
+      grCtx.font = `600 ${Math.max(10, 11 / Math.sqrt(GRG.scale))}px system-ui, sans-serif`;
+      grCtx.fillStyle = '#0f172a';
+      const label = n.title.length > 34 ? n.title.slice(0, 31) + '…' : n.title;
+      grCtx.fillText(label, n.x + n.r + 5, n.y + 4);
+    }
+  }
+  grCtx.restore();
+}
+
+function grHit(x, y) {
+  const [wx, wy] = grScreenToWorld(x, y);
+  for (let i = GRG.nodes.length - 1; i >= 0; i--) {
+    const n = GRG.nodes[i], dx = n.x - wx, dy = n.y - wy, hr = n.r + 5 / GRG.scale;
+    if (dx * dx + dy * dy <= hr * hr) return i;
+  }
+  return -1;
+}
+
+grCanvas.addEventListener('pointerdown', e => {
+  const rect = grCanvas.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const hit = grHit(x, y);
+  GRG.pan = { x: e.clientX, y: e.clientY, tx: GRG.tx, ty: GRG.ty, moved: false };
+  GRG.drag = hit;
+  grCanvas.setPointerCapture(e.pointerId);
+});
+grCanvas.addEventListener('pointermove', e => {
+  const rect = grCanvas.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  if (GRG.pan) {
+    const dx = e.clientX - GRG.pan.x, dy = e.clientY - GRG.pan.y;
+    if (Math.hypot(dx, dy) > 4) GRG.pan.moved = true;
+    if (GRG.drag >= 0) {
+      const [wx, wy] = grScreenToWorld(x, y);
+      GRG.nodes[GRG.drag].x = wx; GRG.nodes[GRG.drag].y = wy;
+    } else {
+      GRG.userView = true; GRG.tx = GRG.pan.tx + dx; GRG.ty = GRG.pan.ty + dy;
+    }
+    grDraw(); return;
+  }
+  const h = grHit(x, y);
+  if (h !== GRG.hover) { GRG.hover = h; grDraw(); }
+  grCanvas.style.cursor = (h >= 0 && GRG.nodes[h].kind === 'document') ? 'pointer' : 'grab';
+  if (h >= 0) {
+    const n = GRG.nodes[h];
+    $('grTip').style.display = 'block';
+    $('grTip').style.left = Math.min(rect.width - 260, x + 14) + 'px';
+    $('grTip').style.top = Math.min(rect.height - 80, y + 14) + 'px';
+    $('grTip').innerHTML = n.kind === 'document'
+      ? `<b>${esc(n.title)}</b><br><span style="color:var(--muted)">Document ${esc(n.id)} · Click to open</span>`
+      : `<b>Atomic Fact (${esc(n.method)})</b><br>${esc(n.text.slice(0, 180))}${n.text.length > 180 ? '…' : ''}`;
+  } else {
+    $('grTip').style.display = 'none';
+  }
+});
+grCanvas.addEventListener('pointerup', e => {
+  const moved = GRG.pan && GRG.pan.moved, hit = GRG.drag;
+  GRG.pan = null; GRG.drag = -1;
+  if (!moved && hit >= 0) {
+    const n = GRG.nodes[hit];
+    if (n.kind === 'document') showDetail(n.id);
+  }
+});
+grCanvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = grCanvas.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const k = e.deltaY < 0 ? 1.14 : 1 / 1.14, ns = Math.max(0.15, Math.min(4, GRG.scale * k));
+  GRG.userView = true;
+  GRG.tx = x - (x - GRG.tx) * (ns / GRG.scale);
+  GRG.ty = y - (y - GRG.ty) * (ns / GRG.scale);
+  GRG.scale = ns;
+  grDraw();
+}, { passive: false });
+new ResizeObserver(() => grDraw()).observe($('grGraphWrap'));
+$('grFit').onclick = () => { GRG.userView = false; grFit(); grDraw(); };
+$('grRelayout').onclick = () => { GRG.userView = false; grRunLayout(140); };
+
+function addGrMsg(cls, html) {
+  const el = document.createElement('div'); el.className = 'msg ' + cls; el.innerHTML = html;
+  const box = $('grMsgs'); box.append(el); box.scrollTop = box.scrollHeight; return el;
+}
+function showGrReply(el, html) {
+  const box = $('grMsgs'), follow = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  el.innerHTML = html;
+  if (follow) box.scrollTop = box.scrollHeight;
+}
+async function loadGrSessions() {
+  let list = [];
+  try { const res = await fetch('graphrag-chat/sessions.json'); if (res.ok) list = await res.json(); } catch (e) { return; }
+  $('grSessions').innerHTML = `<option value="">${list.length ? 'Past sessions…' : 'No past sessions'}</option>` + list.map(s => {
+    const title = s.title.length > 60 ? s.title.slice(0, 57) + '…' : s.title;
+    return `<option value="${esc(s.id)}">${esc(new Date(s.updated.replace(' ', 'T') + 'Z').toLocaleDateString())} · ${esc(title)}</option>`;
+  }).join('');
+  $('grSessions').disabled = !list.length;
+  $('grSessions').value = list.some(s => s.id === grSession) ? grSession : '';
+}
+async function openGrSession(id) {
+  const run = ++grChatRun;
+  setGrSession(id); $('grMsgs').innerHTML = GRAPHRAG_INTRO; $('grSend').disabled = false; $('grSessions').value = id || '';
+  grReset();
+  if (!grSession) return;
+  try {
+    const res = await fetch(`graphrag-chat/${grSession}.json`), msgs = res.ok ? await res.json() : [];
+    if (run !== grChatRun || !msgs.length) return;
+    $('grMsgs').innerHTML = '';
+    for (const m of msgs) {
+      if (m.role === 'user') addGrMsg('user', esc(m.content));
+      else { addGrMsg('model', answerHtml(m.content) + sourcesHtml(m.sources)); grAddSources(m.sources); }
+    }
+  } catch (e) { if (run === grChatRun) addGrMsg('err', 'Could not load this session (is the server still running?).'); }
+}
+async function sendGrChat() {
+  const question = $('grQ').value.trim();
+  if (!question || $('grSend').disabled) return;
+  const run = ++grChatRun;
+  if (!$('grMsgs').querySelector('.user')) $('grMsgs').innerHTML = '';
+  $('grMsgs').querySelectorAll('.err').forEach(el => el.remove());
+  const asked = addGrMsg('user', esc(question)), wait = addGrMsg('wait', 'Routing query…');
+  $('grQ').value = ''; $('grSend').disabled = true;
+  let reply = null;
+  try {
+    const res = await fetch('graphrag-chat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({session: grSession, question}),
+    });
+    if (!res.ok) throw new Error((await res.json()).error);
+    let text = '', sources = [], saved = null;
+    for await (const d of readEvents(res)) {
+      if (d.error) throw new Error(d.error);
+      if (d.session) saved = d.session;
+      if (run !== grChatRun) continue;
+      if (d.status && !reply) wait.textContent = d.status;
+      if (d.elements) grAddElements(d.elements);
+      if (d.sources) sources = d.sources;
+      if (d.text) {
+        text += d.text;
+        if (!reply) { wait.remove(); reply = addGrMsg('model', ''); }
+        showGrReply(reply, partialHtml(text));
+      }
+    }
+    if (!saved) throw new Error('The connection was lost before the end of the answer.');
+    loadGrSessions();
+    if (run !== grChatRun) return;
+    setGrSession(saved);
+    if (!reply) { wait.remove(); reply = addGrMsg('model', ''); }
+    showGrReply(reply, answerHtml(text) + sourcesHtml(sources));
+  } catch (e) {
+    if (run !== grChatRun) return;
+    asked.remove(); wait.remove(); if (reply) reply.remove(); addGrMsg('err', esc(e.message));
+    if (!$('grQ').value) $('grQ').value = question;
+  } finally { if (run === grChatRun) $('grSend').disabled = false; }
+}
+$('grForm').addEventListener('submit', e => { e.preventDefault(); sendGrChat(); });
+$('grQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendGrChat(); } });
+$('grNewSession').onclick = () => { openGrSession(null); $('grQ').value = ''; $('grQ').focus(); };
+$('grSessions').addEventListener('change', () => { openGrSession($('grSessions').value || null); $('grQ').focus(); });
+$('grMsgs').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); } });
 
 /* ---------------- Settings (.env) ---------------- */
 let SETTINGS = [];
