@@ -26,23 +26,23 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["Tests"]
-pythonpath = ["Tools", "Explorer UI"]
+pythonpath = [".", "Tools", "Explorer UI"]
 markers = ["ui: tests of the web page in a real browser (Edge, Chrome or Playwright's Chromium)"]
 
 [tool.coverage.run]
-source = ["Tools", "Explorer UI"]
+source = ["Agents", "Tools", "Explorer UI"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-src = ["Tools", "Explorer UI", "Tests"]
+src = ["Agents", "Tools", "Explorer UI", "Tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 python_version = "3.12"
-mypy_path = ["Tools", "Explorer UI"]
+mypy_path = [".", "Tools", "Explorer UI"]
 explicit_package_bases = true
 ignore_missing_imports = true
 check_untyped_defs = true
