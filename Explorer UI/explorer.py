@@ -76,6 +76,16 @@ def load_tools(records: list[dict[str, Any]]) -> tuple[Any, Any]:
     return settings_mod, bot
 
 
+def load_graphrag_chat() -> Any:
+    """Return GraphRAGChat instance, or None if unavailable."""
+    try:
+        from graphrag_chat import GraphRAGChat
+        return GraphRAGChat()
+    except Exception as e:
+        logger.warning('GraphRAG chat disabled (%s).', e)
+        return None
+
+
 def chat_error(e: Exception) -> str:
     """Return the message shown in the chat for a failed answer."""
     if getattr(e, 'code', None) == 429:
@@ -98,6 +108,7 @@ class ExplorerServer(ThreadingHTTPServer):
         features: dict[str, dict[str, Any]] | None = None,
         settings: Any = None,
         chatbot: Any = None,
+        graphrag_chat: Any = None,
     ) -> None:
         self.data_bytes = data_bytes
         self.data_etag = f'"{hashlib.sha256(data_bytes).hexdigest()[:16]}"' if data_bytes else ''
@@ -105,6 +116,7 @@ class ExplorerServer(ThreadingHTTPServer):
         self.features = features if features is not None else {}
         self.settings = settings
         self.chatbot = chatbot
+        self.graphrag_chat = graphrag_chat
         super().__init__(server_address, RequestHandlerClass)
 
 
@@ -113,6 +125,7 @@ class Handler(BaseHTTPRequestHandler):
     features: dict[str, dict[str, Any]] = {}
     settings: Any = None
     chatbot: Any = None
+    graphrag_chat: Any = None
 
     def _state(self, name: str) -> Any:
         return getattr(self.server, name, getattr(self, name))
@@ -155,6 +168,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': 'Invalid request'}, 400)
         elif self.path == '/chat':
             self.post_chat(body)
+        elif self.path == '/graphrag-chat':
+            self.post_graphrag_chat(body)
         elif self.path == '/settings':
             self.post_settings(body)
         elif self.path == '/local-models':
@@ -183,6 +198,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'error': str(e)}, 400)
             except Exception as e:  # missing credentials, network, quota...
                 logger.exception('Chat failed: %s', e)
+                self.send_json({'error': chat_error(e)}, 502)
+            else:
+                self.stream_events(first, events)
+
+    def post_graphrag_chat(self, body: dict[str, Any]) -> None:
+        """{"session": id or null, "question": text} -> NDJSON stream from ADK GraphRAG agents."""
+        session, question = body.get('session'), body.get('question')
+        gr = self._state('graphrag_chat')
+        if session is not None and not (isinstance(session, str) and re.fullmatch(r'[0-9a-f]{32}', session)):
+            self.send_json({'error': 'Invalid session'}, 400)
+        elif not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION_CHARS:
+            self.send_json({'error': f'Enter a question of 1 to {MAX_QUESTION_CHARS} characters.'}, 400)
+        elif gr is None:
+            self.send_json({'error': 'GraphRAG chat is disabled: see the server console.'}, 503)
+        else:
+            try:
+                events = gr.ask(session, question.strip())
+                first = next(events)
+            except Exception as e:
+                logger.exception('GraphRAG chat failed: %s', e)
                 self.send_json({'error': chat_error(e)}, 502)
             else:
                 self.stream_events(first, events)
@@ -248,6 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?', 1)[0]
         settings_mod = self._state('settings')
         bot = self._state('chatbot')
+        gr = self._state('graphrag_chat')
         if path == '/settings.json':
             if settings_mod:
                 self.send_json(settings_mod.describe())
@@ -257,6 +293,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(bot.store.sessions() if bot else [])
         elif m := re.fullmatch(r'/chat/([0-9a-f]{32})\.json', path):
             self.send_json(bot.store.messages(m.group(1)) if bot else [])
+        elif path == '/graphrag-chat/sessions.json':
+            self.send_json(gr.store.sessions() if gr else [])
+        elif m := re.fullmatch(r'/graphrag-chat/([0-9a-f]{32})\.json', path):
+            self.send_json(gr.store.messages(m.group(1)) if gr else [])
         elif path == '/':
             self.send((STATIC_DIR / 'index.html').read_bytes(), 'text/html; charset=utf-8', no_cache=True)
         elif path == '/styles.css':
@@ -342,9 +382,14 @@ def main() -> None:
     settings_mod, chatbot = load_tools(records)
     if chatbot:
         print(f'Chat: {len(chatbot.index.ids)} abstracts indexed.')
+    graphrag_chat = load_graphrag_chat()
+    if graphrag_chat:
+        print('GraphRAG chat: ADK pipeline ready.')
 
     server = ExplorerServer(('127.0.0.1', args.port), Handler,
-                            data_bytes=data_bytes, features=features, settings=settings_mod, chatbot=chatbot)
+                            data_bytes=data_bytes, features=features,
+                            settings=settings_mod, chatbot=chatbot,
+                            graphrag_chat=graphrag_chat)
     url = f'http://127.0.0.1:{args.port}/'
     print(f'Serving on {url}  (Ctrl+C to stop)')
     if not args.no_browser:
