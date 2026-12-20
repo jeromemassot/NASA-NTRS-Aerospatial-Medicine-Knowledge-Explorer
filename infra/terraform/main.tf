@@ -61,6 +61,12 @@ resource "google_project_iam_member" "spanner_reader" {
   member  = "serviceAccount:${google_service_account.cloudrun.email}"
 }
 
+resource "google_project_iam_member" "firestore_viewer" {
+  project = var.project_id
+  role    = "roles/datastore.viewer"
+  member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
 # ---------------- Cloud Run Service (behind Global LB + IAP) ----------------
 
 resource "google_cloud_run_v2_service" "app" {
@@ -153,6 +159,7 @@ resource "google_cloud_run_v2_service" "app" {
     google_storage_bucket_iam_member.gcs_reader,
     google_project_iam_member.vertex_user,
     google_project_iam_member.spanner_reader,
+    google_project_iam_member.firestore_viewer,
   ]
 }
 
