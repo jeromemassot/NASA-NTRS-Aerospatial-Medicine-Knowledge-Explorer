@@ -29,7 +29,7 @@ from google.cloud import spanner
 from google import genai
 from google.genai import types
 
-from .config import DATABASE_ID, EMBEDDING_MODEL, INSTANCE_ID, PROJECT_ID
+from .config import AGENT_LOCATION, DATABASE_ID, EMBEDDING_MODEL, INSTANCE_ID, PROJECT_ID
 from .helpers import first_embedding
 from .retry import RETRY_OPTIONS, install_retry_logging
 
@@ -55,7 +55,10 @@ def _clients() -> tuple[genai.Client, SpannerDatabase]:
                 # are already set from .env — Client() picks them up automatically.
                 # http_options wires in exponential-backoff retry for 429/transient errors.
                 _genai_client = genai.Client(
-                    http_options=types.HttpOptions(retry_options=RETRY_OPTIONS)
+                    vertexai=True,
+                    project=PROJECT_ID,
+                    location=AGENT_LOCATION,
+                    http_options=types.HttpOptions(retry_options=RETRY_OPTIONS),
                 )
             if _spanner_db is None:
                 # Chain Spanner client → instance → database to get the database handle.

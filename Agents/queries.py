@@ -107,18 +107,28 @@ ORDER BY tf.fact_distance
 # closest are returned.
 GRAPH_HOP_SQL = """
 WITH NeighborFacts AS (
-    GRAPH MedicalKnowledgeGraph
-    MATCH (f1:AtomicFact)-[:BelongsToDocument]->(d:Document)-[:HasFact]->(f2:AtomicFact)
-    WHERE f1.fact_unique_id IN UNNEST(@fact_unique_ids)
-      AND f2.fact_unique_id != f1.fact_unique_id
-      AND f2.fact_unique_id NOT IN UNNEST(@skip_fact_ids)
-    RETURN DISTINCT
-        f2.document_id    AS document_id,
-        f2.fact_unique_id AS fact_unique_id,
-        f2.atomic_fact    AS atomic_fact,
-        f2.topics         AS topics,
-        d.title           AS document_title,
-        d.abstract        AS document_abstract
+    SELECT DISTINCT
+        gt.document_id,
+        gt.fact_unique_id,
+        gt.atomic_fact,
+        gt.topics,
+        gt.document_title,
+        gt.document_abstract
+    FROM GRAPH_TABLE(
+        MedicalKnowledgeGraph
+        MATCH (f1:AtomicFact)-[:BelongsToDocument]->(d:Document)-[:HasFact]->(f2:AtomicFact)
+        WHERE f1.fact_unique_id IN UNNEST(@fact_unique_ids)
+          AND f2.fact_unique_id != f1.fact_unique_id
+          AND f2.fact_unique_id NOT IN UNNEST(@skip_fact_ids)
+        COLUMNS (
+            f2.document_id    AS document_id,
+            f2.fact_unique_id AS fact_unique_id,
+            f2.atomic_fact    AS atomic_fact,
+            f2.topics         AS topics,
+            d.title           AS document_title,
+            d.abstract        AS document_abstract
+        )
+    ) AS gt
 )
 SELECT
     nf.fact_unique_id,

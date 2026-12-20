@@ -1,0 +1,475 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SCH Knowledge Base — Live Retrieval API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/telemetry/runs": {
+      "get": {
+        "tags": [
+          "telemetry"
+        ],
+        "summary": "Recent requests, newest first",
+        "operationId": "list_runs_api_telemetry_runs_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OK",
+                    "ERROR",
+                    "UNSET"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Runs Api Telemetry Runs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telemetry/runs/{trace_id}": {
+      "get": {
+        "tags": [
+          "telemetry"
+        ],
+        "summary": "One request's full span tree and logs",
+        "operationId": "get_run_api_telemetry_runs__trace_id__get",
+        "parameters": [
+          {
+            "name": "trace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Run Api Telemetry Runs  Trace Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telemetry/logs": {
+      "get": {
+        "tags": [
+          "telemetry"
+        ],
+        "summary": "Log records, newest first",
+        "operationId": "list_logs_api_telemetry_logs_get",
+        "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "DEBUG",
+                    "INFO",
+                    "WARNING",
+                    "ERROR",
+                    "CRITICAL"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trace Id"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "15m",
+                    "1h",
+                    "24h",
+                    "7d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Window"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Logs Api Telemetry Logs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telemetry/metrics": {
+      "get": {
+        "tags": [
+          "telemetry"
+        ],
+        "summary": "Aggregated latency, TTFT and token metrics",
+        "operationId": "get_metrics_api_telemetry_metrics_get",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "15m",
+                "1h",
+                "24h",
+                "7d"
+              ],
+              "type": "string",
+              "default": "24h",
+              "title": "Window"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Metrics Api Telemetry Metrics Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "summary": "Healthz",
+        "description": "Liveness/readiness probe target.\n\n:return: {\"status\": \"ok\"} — presence of a 200 response is all Cloud Run checks.",
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Healthz Healthz Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config": {
+      "get": {
+        "summary": "Get Config",
+        "description": "Defaults and options for the frontend's model selector.\n\n:return: {\"default_model\", \"suggested_models\", \"model_labels\"} — the\n    frontend pre-fills the selector with the default, offers\n    `suggested_models` (model ids) as choices and shows each by its\n    `model_labels` display name. `/api/ask` accepts any model name, so\n    this is a convenience shortlist, not an allowlist. Models served by\n    the local LM Studio endpoint (if it is running) are appended as\n    \"lmstudio/<id>\", labelled with the name the endpoint reports.",
+        "operationId": "get_config_api_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Config Api Config Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ask": {
+      "get": {
+        "summary": "Ask a question and stream the retrieval pipeline",
+        "description": "Runs the multi-agent retrieval pipeline for one natural-language question and streams its progress as Server-Sent Events (one query per connection; close the connection/EventSource to cancel). Consume with the browser `EventSource` API, or any SSE client library for a non-browser project (e.g. Python `httpx-sse` / `sseclient-py`, Node `eventsource`). Optional `model` query param overrides the Gemini model for this request only — see GET /api/config for the default and suggested values. Gemini is always called through the Vertex AI `us` endpoint.\n\nEvent types, in the order they can appear (`trace` comes first when telemetry is enabled; `elements`/`agent`/`faqs`/`retry` interleave freely while the pipeline runs; exactly one of `answer` or `failure` is sent, always followed by `done`):\n\n- `trace` — `{trace_id}` of this request's telemetry trace (see `GET /api/telemetry/runs/{trace_id}`).\n- `elements` — `{retrieval_method, condition, chunk, atomic_fact}`, each of condition/chunk/atomic_fact a `{id, kind, title, text}` graph node, the moment a retrieval tool discovers it.\n- `agent` — `{agent, status, tool, iteration, max_iterations}` sub-agent lifecycle event (`status` is `active` | `tool` | `done`).\n- `faqs` — `{id, condition, question, answer, distance}`, one matched FAQ pair.\n- `retry` — `{message}`, sent while backing off from a transient Gemini API error.\n- `answer` — `{text, intent}`, the final answer (Markdown). `intent` is `medical` when the knowledge base was searched, or `chitchat` / `off_topic` when the message was not a health question: `text` is then a short direct reply and no `elements`/`faqs` events are sent.\n- `failure` — `{message}`, sent instead of `answer` if all Gemini retries were exhausted or the pipeline raised any other error (generic message; details stay in the server log/trace).\n- `done` — `{}`, always the last event; signals the client to close the stream.\n\nExample raw stream:\n\n```\nevent: trace\ndata: {\"trace_id\": \"4bf92f3577b34da6a3ce929d0e0e4736\"}\n\nevent: agent\ndata: {\"agent\": \"initial_retrieval_agent\", \"status\": \"active\", \"tool\": \"\", \"iteration\": 0, \"max_iterations\": 0}\n\nevent: elements\ndata: {\"retrieval_method\": \"vector_search\", \"condition\": {\"id\": \"...\", \"kind\": \"condition\", \"title\": \"Fever\", \"text\": \"...\"}, \"chunk\": {\"id\": \"...\", \"kind\": \"chunk\", \"title\": \"\", \"text\": \"...\"}, \"atomic_fact\": {\"id\": \"...\", \"kind\": \"atomic_fact\", \"title\": \"\", \"text\": \"...\"}}\n\nevent: faqs\ndata: {\"id\": \"...\", \"condition\": \"Fever\", \"question\": \"...\", \"answer\": \"...\", \"distance\": 0.12}\n\nevent: retry\ndata: {\"message\": \"Gemini API rate limit reached (429 RESOURCE_EXHAUSTED) — retrying automatically in 2.1s…\"}\n\nevent: answer\ndata: {\"text\": \"Fever in toddlers is usually caused by ... (Source: Fever — Seattle Children's)\", \"intent\": \"medical\"}\n\nevent: failure\ndata: {\"message\": \"The Gemini API is still rate-limited (429 RESOURCE_EXHAUSTED) after several automatic retries. Please wait a moment and try again.\"}\n\nevent: done\ndata: {}\n```",
+        "operationId": "ask_api_ask_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "title": "Query"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream — see the event catalog above.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A local (`lmstudio/...`) model was requested on Cloud Run."
+          },
+          "422": {
+            "description": "`query` is missing, blank, or longer than 2000 characters."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

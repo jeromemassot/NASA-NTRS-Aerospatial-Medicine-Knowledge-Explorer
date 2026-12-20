@@ -1,0 +1,8 @@
+.env
+__pycache__/
+# Local telemetry may hold captured user queries (possible PHI).
+telemetry.db*
+*.pyc
+static/
+Dockerfile
+.dockerignore
