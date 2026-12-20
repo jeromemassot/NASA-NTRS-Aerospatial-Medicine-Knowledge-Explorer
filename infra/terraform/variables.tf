@@ -63,6 +63,18 @@ variable "semantic_top_k" {
   default     = 10
 }
 
+variable "spanner_instance_id" {
+  description = "Cloud Spanner instance ID for the GraphRAG knowledge graph."
+  type        = string
+  default     = "ntrs-documents"
+}
+
+variable "spanner_database_id" {
+  description = "Cloud Spanner database ID for the GraphRAG knowledge graph."
+  type        = string
+  default     = "spatial-medicine"
+}
+
 variable "domain_name" {
   description = "Optional custom domain for the HTTPS Load Balancer certificate. Leave empty to use <lb-ip>.sslip.io."
   type        = string

@@ -9,6 +9,7 @@ the simple chatbot's session storage format.
 from __future__ import annotations
 
 import asyncio
+import os
 import queue
 import sys
 import threading
@@ -35,7 +36,9 @@ from google.genai import types as genai_types  # noqa: E402
 
 from chatbot import HISTORY_MESSAGES, SessionStore  # noqa: E402
 
-GRAPHRAG_DB_PATH = Path(__file__).resolve().parent / "graphrag_sessions.db"
+GRAPHRAG_DB_PATH = Path(
+    os.environ.get("GRAPHRAG_DB_PATH") or (Path(__file__).resolve().parent / "graphrag_sessions.db")
+)
 ANSWER_AGENTS = frozenset({"synthesis_agent", RETRIEVAL_PIPELINE_NAME})
 
 

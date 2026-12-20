@@ -64,6 +64,7 @@ def _build_state() -> dict[str, Any]:
     records = data['records']
     data_bytes = json.dumps(data, ensure_ascii=False).encode('utf-8')
     settings_mod, bot = explorer.load_tools(records)
+    gr = explorer.load_graphrag_chat()
     return {
         'data_bytes': data_bytes,
         'data_etag': f'"{hashlib.sha256(data_bytes).hexdigest()[:16]}"' if data_bytes else '',
@@ -71,6 +72,7 @@ def _build_state() -> dict[str, Any]:
         'features': features,
         'settings': settings_mod,
         'chatbot': bot,
+        'graphrag_chat': gr,
         'record_count': len(records),
     }
 
@@ -93,6 +95,7 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
                 'features': initial_state.get('features', {}),
                 'settings': initial_state.get('settings'),
                 'chatbot': initial_state.get('chatbot'),
+                'graphrag_chat': initial_state.get('graphrag_chat'),
                 'record_count': initial_state.get('record_count', 0),
             }
         else:
@@ -212,6 +215,66 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
                     yield json.dumps(event, ensure_ascii=False).encode('utf-8') + b'\n'
             except Exception as e:
                 logger.exception('Chat failed: %s', e)
+                yield json.dumps({'error': explorer.chat_error(e)}, ensure_ascii=False).encode('utf-8') + b'\n'
+
+        return StreamingResponse(
+            ndjson_stream(),
+            media_type='application/x-ndjson; charset=utf-8',
+            headers={'Cache-Control': 'no-store'},
+        )
+
+    @application.get('/graphrag-chat/sessions.json')
+    def get_graphrag_sessions(request: Request, ids: str | None = None) -> list[dict[str, Any]]:
+        gr = request.app.state.data.get('graphrag_chat')
+        if not gr:
+            return []
+        sessions = gr.store.sessions()
+        if _read_only_settings():
+            if not ids:
+                return []
+            allowed_ids = {s for s in ids.split(',') if re.fullmatch(r'[0-9a-f]{32}', s)}
+            return [s for s in sessions if s['id'] in allowed_ids]
+        return sessions
+
+    @application.get('/graphrag-chat/{session_id}.json')
+    def get_graphrag_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            raise HTTPException(status_code=404, detail='Not found')
+        gr = request.app.state.data.get('graphrag_chat')
+        return gr.store.messages(session_id) if gr else []
+
+    @application.post('/graphrag-chat')
+    def post_graphrag_chat(body: ChatRequest, request: Request) -> Response:
+        cl = request.headers.get('content-length', '')
+        if cl.isdigit() and int(cl) > MAX_BODY_BYTES:
+            return JSONResponse({'error': 'Request body too large'}, status_code=413)
+        if not _check_rate_limit(request):
+            return JSONResponse({'error': 'Too many requests. Wait a minute and try again.'}, status_code=429)
+        gr = request.app.state.data.get('graphrag_chat')
+        if body.session is not None and not re.fullmatch(r'[0-9a-f]{32}', body.session):
+            return JSONResponse({'error': 'Invalid session'}, status_code=400)
+        if not body.question.strip() or len(body.question) > MAX_QUESTION_CHARS:
+            return JSONResponse(
+                {'error': f'Enter a question of 1 to {MAX_QUESTION_CHARS} characters.'},
+                status_code=400,
+            )
+        if gr is None:
+            return JSONResponse({'error': 'GraphRAG chat is disabled: see the server logs.'}, status_code=503)
+
+        try:
+            events = gr.ask(body.session, body.question.strip())
+            first = next(events)
+        except Exception as e:
+            logger.exception('GraphRAG chat failed: %s', e)
+            return JSONResponse({'error': explorer.chat_error(e)}, status_code=502)
+
+        def ndjson_stream() -> Iterator[bytes]:
+            yield json.dumps(first, ensure_ascii=False).encode('utf-8') + b'\n'
+            try:
+                for event in events:
+                    yield json.dumps(event, ensure_ascii=False).encode('utf-8') + b'\n'
+            except Exception as e:
+                logger.exception('GraphRAG chat failed: %s', e)
                 yield json.dumps({'error': explorer.chat_error(e)}, ensure_ascii=False).encode('utf-8') + b'\n'
 
         return StreamingResponse(

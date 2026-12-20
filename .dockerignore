@@ -8,11 +8,14 @@
 *.pyc
 .coverage
 .env
+Agents/.env
+Agents/*.db
 Tests/
 Notebooks/
 infra/
 deploy/
 Explorer UI/chat_sessions.db
+Explorer UI/graphrag_sessions.db
 Knowledge Base/NASA/pdf/
 Knowledge Base/NASA/index/
 Knowledge Base/NASA/json/

@@ -55,6 +55,12 @@ resource "google_project_iam_member" "vertex_user" {
   member  = "serviceAccount:${google_service_account.cloudrun.email}"
 }
 
+resource "google_project_iam_member" "spanner_reader" {
+  project = var.project_id
+  role    = "roles/spanner.databaseReader"
+  member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
 # ---------------- Cloud Run Service (behind Global LB + IAP) ----------------
 
 resource "google_cloud_run_v2_service" "app" {
@@ -111,6 +117,22 @@ resource "google_cloud_run_v2_service" "app" {
         value = "/tmp/chat_sessions.db"
       }
       env {
+        name  = "GRAPHRAG_DB_PATH"
+        value = "/tmp/graphrag_sessions.db"
+      }
+      env {
+        name  = "SPANNER_INSTANCE_ID"
+        value = var.spanner_instance_id
+      }
+      env {
+        name  = "SPANNER_DATABASE_ID"
+        value = var.spanner_database_id
+      }
+      env {
+        name  = "GOOGLE_GENAI_USE_VERTEXAI"
+        value = "true"
+      }
+      env {
         name  = "READ_ONLY_SETTINGS"
         value = "1"
       }
@@ -130,6 +152,7 @@ resource "google_cloud_run_v2_service" "app" {
     google_project_service.apis,
     google_storage_bucket_iam_member.gcs_reader,
     google_project_iam_member.vertex_user,
+    google_project_iam_member.spanner_reader,
   ]
 }
 
