@@ -272,6 +272,30 @@ mark { background: #fef08a; border-radius: 2px; padding: 0 2px; }
 .split { flex: 1; display: none; flex-direction: column; min-width: 0; min-height: 0; }
 .graphrag-wrap { flex: 1; display: none; flex-direction: column; min-width: 0; min-height: 0; }
 .gr-chat { flex: none; height: 45%; min-height: 0; }
+.gr-body { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.gr-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.gr-faqs {
+  width: 320px;
+  flex: none;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  padding: 12px 14px;
+  font-size: 12px;
+  overflow-y: auto;
+}
+.gr-faqs-head { font-weight: 700; color: var(--text); margin-bottom: 8px; font-size: 12.5px; }
+.gr-faqs-list { display: flex; flex-direction: column; gap: 8px; }
+.gr-faq-item {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.gr-faq-q { font-weight: 600; margin-bottom: 3px; }
+.gr-faq-a { color: var(--muted); line-height: 1.4; }
+.gr-faq-meta { margin-top: 4px; font-size: 11px; }
+.gr-faq-meta a { color: var(--accent); text-decoration: none; font-weight: 500; }
+.gr-faq-meta a:hover { text-decoration: underline; }
 
 .divider {
   flex: none;

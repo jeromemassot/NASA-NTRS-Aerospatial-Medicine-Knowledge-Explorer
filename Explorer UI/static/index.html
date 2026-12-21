@@ -71,8 +71,13 @@
       <div class="divider" id="grDivider" role="separator" aria-orientation="horizontal" aria-label="Resize the GraphRAG graph and chat" tabindex="0" title="Drag to resize"></div>
       <div class="chat gr-chat" id="grChat">
         <div class="chathead"><span id="grScope">Multi-turn ADK GraphRAG pipeline (Spanner Graph + Atomic Facts).</span><select id="grSessions" aria-label="Past GraphRAG sessions" title="Open a past GraphRAG session to continue it"></select><button id="grNewSession">New session</button></div>
-        <div class="msgs" id="grMsgs"></div>
-        <form class="chatform" id="grForm"><textarea id="grQ" maxlength="4000" aria-label="GraphRAG Question" placeholder="Ask the GraphRAG agents about space medicine… (Enter to send, Shift+Enter for a new line)"></textarea><button type="submit" id="grSend">Send</button></form>
+        <div class="gr-body">
+          <div class="gr-main">
+            <div class="msgs" id="grMsgs"></div>
+            <form class="chatform" id="grForm"><textarea id="grQ" maxlength="4000" aria-label="GraphRAG Question" placeholder="Ask the GraphRAG agents about space medicine… (Enter to send, Shift+Enter for a new line)"></textarea><button type="submit" id="grSend">Send</button></form>
+          </div>
+          <aside class="gr-faqs" id="grFaqs" style="display:none"><div class="gr-faqs-head" id="grFaqsTitle">Related FAQs</div><div class="gr-faqs-list" id="grFaqsList"></div></aside>
+        </div>
       </div>
     </div>
     <div class="detail" id="detail"></div>
