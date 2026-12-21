@@ -287,3 +287,99 @@ def test_post_local_models(serve, monkeypatch):
     assert empty.status == 200 and json.loads(empty.body) == {'models': []}
     bad = post(port, '/local-models', {'url': 'ftp://bad'})
     assert bad.status == 400
+
+
+# ---------------- Telemetry ----------------
+
+def test_telemetry_endpoints(serve, tmp_path, monkeypatch):
+    import time
+
+    from Agents import config as agents_config
+    from Agents.telemetry.store import LogRow, SpanRow, TelemetryStore
+
+    monkeypatch.setattr(agents_config, 'TELEMETRY_ENABLED', True)
+    monkeypatch.setattr(agents_config, 'TELEMETRY_API_ENABLED', True)
+
+    store = TelemetryStore(str(tmp_path / 'telemetry.db'))
+    now_ns = time.time_ns()
+    trace_id = 'a' * 32
+    store.insert_spans([
+        SpanRow(
+            span_id='1' * 16,
+            trace_id=trace_id,
+            parent_span_id=None,
+            name='api.ask',
+            kind='run',
+            label='gemini-4-hydrogen',
+            start_ns=now_ns - 100_000_000,
+            end_ns=now_ns,
+            duration_ms=100.0,
+            status='OK',
+            error=None,
+            input_tokens=None,
+            output_tokens=None,
+            reasoning_tokens=None,
+            cached_tokens=None,
+            ttft_ms=25.0,
+            attributes_json=json.dumps({'app.model': 'gemini-4-hydrogen', 'app.query': 'bone loss?'}),
+        ),
+        SpanRow(
+            span_id='2' * 16,
+            trace_id=trace_id,
+            parent_span_id='1' * 16,
+            name='invoke_agent synthesis_agent',
+            kind='agent',
+            label='synthesis_agent',
+            start_ns=now_ns - 80_000_000,
+            end_ns=now_ns - 10_000_000,
+            duration_ms=70.0,
+            status='OK',
+            error=None,
+            input_tokens=None,
+            output_tokens=None,
+            reasoning_tokens=None,
+            cached_tokens=None,
+            ttft_ms=None,
+            attributes_json='{}',
+        ),
+    ])
+    store.insert_log(LogRow(
+        ts_ns=now_ns - 50_000_000,
+        level='INFO',
+        levelno=20,
+        logger='Agents.graphrag_chat',
+        message='GraphRAG request started',
+        trace_id=trace_id,
+        span_id='1' * 16,
+        session_id=SID,
+    ))
+
+    try:
+        port = serve(telemetry_store=store)
+
+        runs = request(port, 'GET', '/api/telemetry/runs?limit=10')
+        assert runs.status == 200
+        runs_data = json.loads(runs.body)['runs']
+        assert len(runs_data) == 1
+        assert runs_data[0]['trace_id'] == trace_id
+        assert runs_data[0]['query'] == 'bone loss?'
+
+        detail = request(port, 'GET', f'/api/telemetry/runs/{trace_id}')
+        assert detail.status == 200
+        detail_data = json.loads(detail.body)
+        assert len(detail_data['spans']) == 2
+        assert len(detail_data['logs']) == 1
+
+        logs = request(port, 'GET', '/api/telemetry/logs?level=INFO&q=started')
+        assert logs.status == 200
+        assert len(json.loads(logs.body)['logs']) == 1
+
+        metrics = request(port, 'GET', '/api/telemetry/metrics?window=24h')
+        assert metrics.status == 200
+        assert json.loads(metrics.body)['kpis']['runs'] == 1
+
+        assert request(port, 'GET', '/api/telemetry/runs/bad').status == 422
+        assert request(port, 'GET', f'/api/telemetry/runs/{"b" * 32}').status == 404
+        assert request(port, 'GET', '/api/telemetry/metrics?window=bad').status == 400
+    finally:
+        store.close()
