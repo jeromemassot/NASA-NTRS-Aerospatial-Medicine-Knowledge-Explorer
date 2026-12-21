@@ -196,6 +196,18 @@
       align-items: center;
       gap: 6px;
     }
+    .disclaimer {
+      margin: 22px 0 0;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .disclaimer strong {
+      color: var(--text);
+      font-weight: 600;
+    }
     footer {
       position: relative;
       z-index: 1;
@@ -248,6 +260,10 @@
         </a>
         <span class="auth-note">Protected by Google Identity-Aware Proxy (IAP)</span>
       </div>
+      <p class="disclaimer" role="note">
+        <strong>Disclaimer:</strong> This application is an independent, unofficial interface for exploring publicly available
+        NASA Technical Reports Server (NTRS) data and is not affiliated with, endorsed by, or sponsored by NASA.
+      </p>
     </section>
   </main>
 

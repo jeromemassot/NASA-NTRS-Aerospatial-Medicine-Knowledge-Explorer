@@ -34,6 +34,7 @@ def test_healthz_and_static_index():
         landing = client.get('/landing')
         assert landing.status_code == 200
         assert b'Sign in' in landing.content
+        assert b'not affiliated with, endorsed by, or sponsored by NASA' in landing.content
 
 
 def test_data_json_etag_and_features():
