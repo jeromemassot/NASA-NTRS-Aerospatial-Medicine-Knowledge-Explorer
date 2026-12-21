@@ -210,9 +210,11 @@ function setMode(m) {
   $('tabTable').classList.toggle('on', m === 'table');
   $('tabGraph').classList.toggle('on', m === 'graph');
   $('tabGraphRag').classList.toggle('on', m === 'graphrag');
+  $('tabTelemetry').classList.toggle('on', m === 'telemetry');
   document.querySelector('.tablewrap').style.display = m === 'table' ? '' : 'none';
   $('split').style.display = m === 'graph' ? 'flex' : 'none';
   $('graphragWrap').style.display = m === 'graphrag' ? 'flex' : 'none';
+  $('telemetryWrap').style.display = m === 'telemetry' ? 'flex' : 'none';
   if (m === 'graph') { setChatShare(chatShare); $('msgs').scrollTop = $('msgs').scrollHeight; }
   if (m === 'graphrag') {
     setGrChatShare(grChatShare);
@@ -221,6 +223,7 @@ function setMode(m) {
     grDraw();
     $('grQ').focus();
   }
+  if (m === 'telemetry') loadTelemetry();
   $('pager').style.visibility = m === 'table' ? '' : 'hidden';
   if (m === 'graph') buildGraph();
 }
@@ -546,6 +549,7 @@ function nodeAt(mx, my) {
   $('tabTable').onclick = () => setMode('table');
   $('tabGraph').onclick = () => setMode('graph');
   $('tabGraphRag').onclick = () => setMode('graphrag');
+  $('tabTelemetry').onclick = () => setMode('telemetry');
 })();
 
 function exportCsv() {
@@ -1135,10 +1139,11 @@ async function sendGrChat() {
       body: JSON.stringify({session: grSession, question}),
     });
     if (!res.ok) throw new Error((await res.json()).error);
-    let text = '', sources = [], latestFaqs = [], saved = null;
+    let text = '', sources = [], latestFaqs = [], saved = null, traceId = null;
     for await (const d of readEvents(res)) {
       if (d.error) throw new Error(d.error);
       if (d.session) saved = d.session;
+      if (d.trace) traceId = d.trace;
       if (run !== grChatRun) continue;
       if (d.status && !reply) wait.textContent = d.status;
       if (d.elements) grAddElements(d.elements);
@@ -1155,7 +1160,8 @@ async function sendGrChat() {
     if (run !== grChatRun) return;
     setGrSession(saved);
     if (!reply) { wait.remove(); reply = addGrMsg('model', ''); }
-    showGrReply(reply, answerHtml(text) + sourcesHtml(sources));
+    const traceLink = traceId ? `<a href="#" class="trace-link" data-trace="${esc(traceId)}">Trace ${esc(traceId.slice(0, 8))}…</a>` : '';
+    showGrReply(reply, answerHtml(text) + sourcesHtml(sources) + traceLink);
     renderGrFaqs(sources.length ? latestFaqs : []);
   } catch (e) {
     if (run !== grChatRun) return;
@@ -1167,7 +1173,12 @@ $('grForm').addEventListener('submit', e => { e.preventDefault(); sendGrChat(); 
 $('grQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendGrChat(); } });
 $('grNewSession').onclick = () => { openGrSession(null); $('grQ').value = ''; $('grQ').focus(); };
 $('grSessions').addEventListener('change', () => { openGrSession($('grSessions').value || null); $('grQ').focus(); });
-$('grMsgs').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); } });
+$('grMsgs').addEventListener('click', e => {
+  const tr = e.target.closest('[data-trace]');
+  if (tr) { e.preventDefault(); setMode('telemetry'); loadTraceDetail(tr.dataset.trace); return; }
+  const a = e.target.closest('[data-goto]');
+  if (a) { e.preventDefault(); showDetail(a.dataset.goto); }
+});
 $('grFaqsList').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); } });
 
 /* ---------------- Settings (.env) ---------------- */
@@ -1247,3 +1258,236 @@ $('findForm').addEventListener('submit', e => { e.preventDefault(); findDocument
 document.querySelectorAll('th').forEach(th => th.onclick = () => {
   sort = {k: th.dataset.k, dir: sort.k === th.dataset.k ? -sort.dir : 1}; doSort(); render(); });
 $('tb').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr) showDetail(tr.dataset.id); });
+
+/* ---------------- Telemetry dashboard ---------------- */
+const fmtMs = v => v == null ? '—' : (v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
+const fmtTime = ns => ns ? new Date(ns / 1e6).toLocaleTimeString() : '—';
+const fmtNum = v => v == null ? '0' : Number(v).toLocaleString();
+
+async function loadTelemetry() {
+  const win = $('telWindow').value, status = $('telStatus').value;
+  $('telMsg').textContent = 'Loading…';
+  try {
+    const runsUrl = `api/telemetry/runs?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}`;
+    const [mRes, rRes] = await Promise.all([
+      fetch(`api/telemetry/metrics?window=${encodeURIComponent(win)}`),
+      fetch(runsUrl),
+    ]);
+    if (!mRes.ok) throw new Error((await mRes.json()).error || `HTTP ${mRes.status}`);
+    if (!rRes.ok) throw new Error((await rRes.json()).error || `HTTP ${rRes.status}`);
+    const metrics = await mRes.json(), runs = (await rRes.json()).runs || [];
+    renderTelKpis(metrics.kpis || {});
+    renderTelAgents(metrics.agents || []);
+    renderTelTools(metrics.tools || []);
+    renderTelRuns(runs);
+    await loadTelemetryLogs();
+    $('telMsg').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  } catch (err) {
+    $('telMsg').textContent = err.message;
+  }
+}
+
+function renderTelKpis(k) {
+  const tok = k.tokens || {};
+  const cards = [
+    ['Runs', fmtNum(k.runs), `${fmtNum(k.errors)} errors (${((k.error_rate || 0) * 100).toFixed(1)}%)`],
+    ['E2E Latency p50', fmtMs(k.e2e_ms?.p50), `p95 ${fmtMs(k.e2e_ms?.p95)}`],
+    ['Answer TTFT p50', fmtMs(k.answer_ttft_ms?.p50), `p95 ${fmtMs(k.answer_ttft_ms?.p95)}`],
+    ['LLM TTFT p50', fmtMs(k.llm_ttft_ms?.p50), `${fmtNum(k.llm_calls)} LLM · ${fmtNum(k.tool_calls)} tools`],
+    ['Tokens (In / Out)', `${fmtNum(tok.input_tokens)} / ${fmtNum(tok.output_tokens)}`, `Think ${fmtNum(tok.reasoning_tokens)} · Cached ${fmtNum(tok.cached_tokens)}`],
+  ];
+  $('telKpis').innerHTML = cards.map(([label, val, sub]) =>
+    `<div class="tel-kpi"><div class="tel-kpi-label">${esc(label)}</div><div class="tel-kpi-val">${esc(val)}</div><div class="tel-kpi-sub">${esc(sub)}</div></div>`
+  ).join('');
+}
+
+function renderTelRuns(runs) {
+  if (!runs.length) { $('telRuns').innerHTML = '<tr><td colspan="7" style="color:var(--muted)">No runs recorded yet.</td></tr>'; return; }
+  $('telRuns').innerHTML = runs.map(r => {
+    const cls = r.status === 'ERROR' ? 'err' : 'ok';
+    const tok = (r.input_tokens || 0) + (r.output_tokens || 0) + (r.reasoning_tokens || 0);
+    return `<tr class="tel-click" data-trace="${esc(r.trace_id)}">` +
+      `<td>${esc(fmtTime(r.start_ns))}</td>` +
+      `<td><span class="tel-badge ${cls}">${esc(r.status)}</span></td>` +
+      `<td>${esc(fmtMs(r.duration_ms))}</td>` +
+      `<td>${esc(fmtMs(r.answer_ttft_ms))}</td>` +
+      `<td>${esc(fmtNum(tok))}</td>` +
+      `<td>${esc(r.model || '—')}</td>` +
+      `<td>${esc(r.query || '—')}</td></tr>`;
+  }).join('');
+}
+
+function renderTelAgents(agents) {
+  if (!agents.length) { $('telAgents').innerHTML = '<tr><td colspan="7" style="color:var(--muted)">No agent spans.</td></tr>'; return; }
+  $('telAgents').innerHTML = agents.map(a => {
+    const t = a.tokens || {};
+    return `<tr><td><b>${esc(a.agent)}</b></td><td>${a.invocations}</td>` +
+      `<td>${esc(fmtMs(a.latency_ms?.avg))} / ${esc(fmtMs(a.latency_ms?.p95))}</td>` +
+      `<td>${a.llm_calls}</td><td>${esc(fmtMs(a.ttft_ms?.p50))}</td><td>${a.tool_calls}</td>` +
+      `<td>${fmtNum(t.input_tokens)} / ${fmtNum(t.output_tokens)} / ${fmtNum(t.reasoning_tokens)}</td></tr>`;
+  }).join('');
+}
+
+function renderTelTools(tools) {
+  if (!tools.length) { $('telTools').innerHTML = '<tr><td colspan="5" style="color:var(--muted)">No tool spans.</td></tr>'; return; }
+  $('telTools').innerHTML = tools.map(t =>
+    `<tr><td><b>${esc(t.tool)}</b></td><td>${t.calls}</td><td>${t.errors}</td>` +
+    `<td>${esc(fmtMs(t.latency_ms?.avg))} / ${esc(fmtMs(t.latency_ms?.p95))}</td>` +
+    `<td>${esc((t.agents || []).join(', ') || '—')}</td></tr>`
+  ).join('');
+}
+
+async function loadTelemetryLogs() {
+  const level = $('telLogLevel').value, q = $('telLogQ').value.trim(), win = $('telWindow').value;
+  const params = new URLSearchParams({ limit: '100', window: win });
+  if (level) params.set('level', level);
+  if (q) params.set('q', q);
+  try {
+    const res = await fetch(`api/telemetry/logs?${params}`);
+    if (!res.ok) return;
+    const logs = (await res.json()).logs || [];
+    if (!logs.length) { $('telLogs').innerHTML = '<tr><td colspan="5" style="color:var(--muted)">No matching logs.</td></tr>'; return; }
+    $('telLogs').innerHTML = logs.map(l => {
+      const cls = l.level === 'ERROR' || l.level === 'CRITICAL' ? 'err' : 'kind';
+      const traceCell = l.trace_id ? `<a href="#" data-trace="${esc(l.trace_id)}">${esc(l.trace_id.slice(0, 8))}…</a>` : '—';
+      return `<tr><td>${esc(fmtTime(l.ts_ns))}</td><td><span class="tel-badge ${cls}">${esc(l.level)}</span></td>` +
+        `<td>${esc(l.logger)}</td><td>${traceCell}</td><td style="white-space:pre-wrap">${esc(l.message)}</td></tr>`;
+    }).join('');
+  } catch (e) { /* ignore transient log fetch errors */ }
+}
+
+let activeTraceData = null;
+const collapsedSpans = new Set();
+const openSpanDetails = new Set();
+
+function buildSpanTree(spans) {
+  const byId = new Map(spans.map(s => [s.span_id, { ...s, children: [] }]));
+  const roots = [];
+  for (const node of byId.values()) {
+    const parent = node.parent_span_id ? byId.get(node.parent_span_id) : null;
+    if (parent && parent !== node) parent.children.push(node);
+    else roots.push(node);
+  }
+  const sortRec = list => {
+    list.sort((a, b) => a.start_ns - b.start_ns);
+    for (const n of list) sortRec(n.children);
+  };
+  sortRec(roots);
+  return roots;
+}
+
+function renderTraceWaterfall() {
+  if (!activeTraceData) return;
+  const spans = activeTraceData.spans || [];
+  if (!spans.length) { $('telTraceSpans').innerHTML = '<div style="padding:10px;color:var(--muted)">No spans recorded.</div>'; return; }
+
+  const minStart = Math.min(...spans.map(s => s.start_ns));
+  const maxEnd = Math.max(...spans.map(s => s.end_ns), minStart + 1);
+  const totalNs = Math.max(1, maxEnd - minStart);
+  const totalMs = totalNs / 1e6;
+
+  const rows = [];
+  const walk = (nodes, depth) => {
+    for (const n of nodes) {
+      rows.push({ span: n, depth, hasChildren: n.children.length > 0 });
+      if (n.children.length && !collapsedSpans.has(n.span_id)) walk(n.children, depth + 1);
+    }
+  };
+  walk(buildSpanTree(spans), 0);
+
+  const ruler = `<div class="tel-span-row tel-span-head">` +
+    `<div>Span (${spans.length})</div>` +
+    `<div class="tel-ruler"><span>0 ms</span><span>${esc(fmtMs(totalMs * 0.25))}</span><span>${esc(fmtMs(totalMs * 0.5))}</span><span>${esc(fmtMs(totalMs * 0.75))}</span><span>${esc(fmtMs(totalMs))}</span></div>` +
+    `<div style="text-align:right">Duration</div></div>`;
+
+  const body = rows.map(({ span: s, depth, hasChildren }) => {
+    const left = ((s.start_ns - minStart) / totalNs) * 100;
+    const width = Math.max(0.4, ((s.end_ns - s.start_ns) / totalNs) * 100);
+    const offsetMs = (s.start_ns - minStart) / 1e6;
+    const ttftPct = s.ttft_ms != null && s.duration_ms > 0 ? Math.min(100, (s.ttft_ms / s.duration_ms) * 100) : null;
+    const label = `${s.name}${s.label && !s.name.includes(s.label) ? ` (${s.label})` : ''}`;
+    const toggle = hasChildren
+      ? `<button type="button" class="tel-toggle" data-toggle="${esc(s.span_id)}" title="Collapse/expand children">${collapsedSpans.has(s.span_id) ? '▸' : '▾'}</button>`
+      : `<span class="tel-toggle-spacer"></span>`;
+    const barTitle = `${label}\nStart: +${fmtMs(offsetMs)} | Duration: ${fmtMs(s.duration_ms)}${s.ttft_ms != null ? ` | TTFT: ${fmtMs(s.ttft_ms)}` : ''}`;
+    const detailOpen = openSpanDetails.has(s.span_id);
+    const detail = detailOpen
+      ? `<div class="tel-span-detail" style="padding-left:${14 + depth * 18}px">` +
+        `${s.error ? `<div style="color:var(--danger);font-weight:600">Error: ${esc(s.error)}</div>` : ''}` +
+        `<div>Start: +${esc(fmtMs(offsetMs))} · Agent: ${esc(s.agent || '—')} · Status: ${esc(s.status)}</div>` +
+        `<pre>${esc(JSON.stringify(s.attributes || {}, null, 2))}</pre></div>`
+      : '';
+    return `<div class="tel-span-row">` +
+      `<div class="tel-span-name" style="padding-left:${depth * 18}px" title="${esc(label)}">${toggle}<span class="tel-badge kind">${esc(s.kind)}</span><span class="tel-span-label" data-detail="${esc(s.span_id)}">${esc(label)}</span></div>` +
+      `<div class="tel-span-track" title="${esc(barTitle)}"><div class="tel-span-bar kind-${esc(s.kind)} ${s.status === 'ERROR' ? 'err' : ''}" style="left:${left}%;width:${width}%">` +
+      `${ttftPct != null ? `<span class="tel-span-ttft" style="left:${ttftPct}%"></span>` : ''}</div></div>` +
+      `<div class="tel-span-dur">${esc(fmtMs(s.duration_ms))}</div></div>${detail}`;
+  }).join('');
+
+  $('telTraceSpans').innerHTML = ruler + body;
+}
+
+async function loadTraceDetail(traceId) {
+  const card = $('telTraceCard');
+  card.style.display = 'flex';
+  $('telTraceTitle').textContent = `Trace ${traceId}`;
+  $('telTraceMeta').textContent = '';
+  $('telTraceSpans').innerHTML = '<div style="padding:10px;color:var(--muted)">Loading trace…</div>';
+  $('telTraceLogs').innerHTML = '';
+  collapsedSpans.clear();
+  openSpanDetails.clear();
+  try {
+    const res = await fetch(`api/telemetry/runs/${encodeURIComponent(traceId)}`);
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    activeTraceData = d;
+    const spans = d.spans || [];
+    const root = spans.find(s => !s.parent_span_id) || spans[0];
+    if (root) {
+      $('telTraceMeta').innerHTML =
+        `<span>Total: <b>${esc(fmtMs(root.duration_ms))}</b></span>` +
+        `<span>Spans: <b>${spans.length}</b></span>` +
+        (root.ttft_ms != null ? `<span>Answer TTFT: <b>${esc(fmtMs(root.ttft_ms))}</b></span>` : '') +
+        `<span>Status: <b>${esc(root.status)}</b></span>`;
+    }
+    renderTraceWaterfall();
+    const logs = d.logs || [];
+    $('telTraceLogs').innerHTML = logs.length
+      ? logs.map(l => `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--line)"><b>${esc(l.level)}</b> [${esc(l.logger)}] ${esc(l.message)}</div>`).join('')
+      : '<div style="font-size:12px;color:var(--muted)">No logs for this trace.</div>';
+  } catch (err) {
+    $('telTraceSpans').innerHTML = `<div style="padding:10px;color:var(--danger)">${esc(err.message)}</div>`;
+  }
+}
+
+$('telTraceSpans').addEventListener('click', e => {
+  const tog = e.target.closest('[data-toggle]');
+  if (tog) {
+    const id = tog.dataset.toggle;
+    if (collapsedSpans.has(id)) collapsedSpans.delete(id); else collapsedSpans.add(id);
+    renderTraceWaterfall();
+    return;
+  }
+  const det = e.target.closest('[data-detail]');
+  if (det) {
+    const id = det.dataset.detail;
+    if (openSpanDetails.has(id)) openSpanDetails.delete(id); else openSpanDetails.add(id);
+    renderTraceWaterfall();
+  }
+});
+$('telExpandAll').onclick = () => { collapsedSpans.clear(); renderTraceWaterfall(); };
+$('telCollapseAll').onclick = () => {
+  if (!activeTraceData) return;
+  const parents = new Set((activeTraceData.spans || []).map(s => s.parent_span_id).filter(Boolean));
+  parents.forEach(id => collapsedSpans.add(id));
+  renderTraceWaterfall();
+};
+
+$('telRefresh').onclick = loadTelemetry;
+$('telWindow').addEventListener('change', loadTelemetry);
+$('telStatus').addEventListener('change', loadTelemetry);
+$('telLogLevel').addEventListener('change', loadTelemetryLogs);
+$('telLogQ').addEventListener('input', loadTelemetryLogs);
+$('telTraceClose').onclick = () => { $('telTraceCard').style.display = 'none'; };
+$('telRuns').addEventListener('click', e => { const tr = e.target.closest('tr[data-trace]'); if (tr) loadTraceDetail(tr.dataset.trace); });
+$('telLogs').addEventListener('click', e => { const a = e.target.closest('a[data-trace]'); if (a) { e.preventDefault(); loadTraceDetail(a.dataset.trace); } });
