@@ -28,7 +28,7 @@ from Agents.config import APP_NAME  # noqa: E402
 from Agents.helpers import answer_text  # noqa: E402
 from Agents.pipeline import _TELEMETRY_PLUGIN, root_agent  # noqa: E402
 from Agents.routing import RETRIEVAL_PIPELINE_NAME  # noqa: E402
-from Agents.streaming import drain_agent_events, drain_elements  # noqa: E402
+from Agents.streaming import drain_agent_events, drain_elements, drain_faqs  # noqa: E402
 from google.adk.apps import App  # noqa: E402
 from google.adk.runners import Runner  # noqa: E402
 from google.adk.sessions import InMemorySessionService  # noqa: E402
@@ -123,6 +123,15 @@ class GraphRAGChat:
         )
         answer = ""
         sources_by_id: dict[str, dict[str, Any]] = {}
+        faqs: list[dict[str, Any]] = []
+        seen_faq_ids: set[str] = set()
+
+        def _collect_faqs(items: list[dict[str, Any]]) -> None:
+            for item in items:
+                fid = item.get("id")
+                if fid and fid not in seen_faq_ids:
+                    seen_faq_ids.add(fid)
+                    faqs.append(dict(item))
 
         async for event in self._runner.run_async(
             user_id="explorer_user",
@@ -134,6 +143,12 @@ class GraphRAGChat:
             if new_elements:
                 _merge_elements_into_sources(new_elements, sources_by_id)
                 emit({"elements": new_elements, "sources": list(sources_by_id.values())})
+
+            new_faqs = drain_faqs(session_id)
+            if new_faqs:
+                _collect_faqs(new_faqs)
+                if sources_by_id:
+                    emit({"faqs": list(faqs)})
 
             drain_agent_events(session_id)
 
@@ -150,13 +165,22 @@ class GraphRAGChat:
                 if text:
                     answer = text
 
-        # Final drain in case elements were queued on the last event
+        # Final drain in case elements or FAQs were queued on the last event
         tail_elements = drain_elements(session_id)
         if tail_elements:
             _merge_elements_into_sources(tail_elements, sources_by_id)
             emit({"elements": tail_elements, "sources": list(sources_by_id.values())})
 
-        return answer, list(sources_by_id.values())
+        tail_faqs = drain_faqs(session_id)
+        if tail_faqs:
+            _collect_faqs(tail_faqs)
+
+        if sources_by_id and faqs:
+            emit({"faqs": list(faqs)})
+        else:
+            faqs = []
+
+        return answer, list(sources_by_id.values()), faqs
 
     def ask(self, session_id: str | None, question: str) -> Iterator[dict[str, Any]]:
         """Run one multi-turn GraphRAG query and yield NDJSON-ready event dicts."""
@@ -169,9 +193,10 @@ class GraphRAGChat:
 
         def _worker() -> None:
             try:
-                answer, sources = asyncio.run(self._run_turn(sid, prompt_text, q.put))
+                answer, sources, faqs = asyncio.run(self._run_turn(sid, prompt_text, q.put))
                 result_holder["answer"] = answer
                 result_holder["sources"] = sources
+                result_holder["faqs"] = faqs
             except Exception as exc:
                 result_holder["error"] = exc
             finally:
@@ -194,9 +219,13 @@ class GraphRAGChat:
 
         answer = (result_holder.get("answer") or "").strip()
         sources = result_holder.get("sources") or []
+        faqs = result_holder.get("faqs") or []
         if not answer:
             answer = "I could not generate an answer from the knowledge base."
 
         title = question.strip()[:80] if not history else None
         self.store.add_turn(sid, question, answer, sources, title=title)
-        yield {"text": answer, "sources": sources, "session": sid}
+        payload: dict[str, Any] = {"text": answer, "sources": sources, "session": sid}
+        if sources and faqs:
+            payload["faqs"] = faqs
+        yield payload

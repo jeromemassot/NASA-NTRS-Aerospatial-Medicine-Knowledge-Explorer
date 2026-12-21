@@ -1116,10 +1116,28 @@ async function loadGrSessions() {
   $('grSessions').disabled = !list.length;
   $('grSessions').value = list.some(s => s.id === grSession) ? grSession : '';
 }
+function renderGrFaqs(faqs) {
+  const box = $('grFaqs'), list = $('grFaqsList');
+  if (!faqs || !faqs.length) {
+    box.style.display = 'none';
+    list.innerHTML = '';
+    return;
+  }
+  $('grFaqsTitle').textContent = `Related FAQs (${faqs.length})`;
+  list.innerHTML = faqs.map(f => {
+    const docLink = f.document_id
+      ? `<a href="#" data-goto="${esc(f.document_id)}">${esc(f.document_id)}</a>`
+      : '';
+    return `<div class="gr-faq-item"><div class="gr-faq-q">${esc(f.question || '')}</div><div class="gr-faq-a">${esc(f.answer || '')}</div>${docLink ? `<div class="gr-faq-meta">${docLink}</div>` : ''}</div>`;
+  }).join('');
+  box.style.display = 'block';
+}
+
 async function openGrSession(id) {
   const run = ++grChatRun;
   setGrSession(id); $('grMsgs').innerHTML = GRAPHRAG_INTRO; $('grSend').disabled = false; $('grSessions').value = id || '';
   grReset();
+  renderGrFaqs([]);
   if (!grSession) return;
   try {
     const res = await fetch(`graphrag-chat/${grSession}.json`), msgs = res.ok ? await res.json() : [];
@@ -1139,6 +1157,7 @@ async function sendGrChat() {
   $('grMsgs').querySelectorAll('.err').forEach(el => el.remove());
   const asked = addGrMsg('user', esc(question)), wait = addGrMsg('wait', 'Routing query…');
   $('grQ').value = ''; $('grSend').disabled = true;
+  renderGrFaqs([]);
   let reply = null;
   try {
     const res = await fetch('graphrag-chat', {
@@ -1147,7 +1166,7 @@ async function sendGrChat() {
       body: JSON.stringify({session: grSession, question}),
     });
     if (!res.ok) throw new Error((await res.json()).error);
-    let text = '', sources = [], saved = null;
+    let text = '', sources = [], latestFaqs = [], saved = null;
     for await (const d of readEvents(res)) {
       if (d.error) throw new Error(d.error);
       if (d.session) saved = d.session;
@@ -1155,6 +1174,7 @@ async function sendGrChat() {
       if (d.status && !reply) wait.textContent = d.status;
       if (d.elements) grAddElements(d.elements);
       if (d.sources) sources = d.sources;
+      if (d.faqs) { latestFaqs = d.faqs; if (sources.length) renderGrFaqs(latestFaqs); }
       if (d.text) {
         text += d.text;
         if (!reply) { wait.remove(); reply = addGrMsg('model', ''); }
@@ -1167,6 +1187,7 @@ async function sendGrChat() {
     setGrSession(saved);
     if (!reply) { wait.remove(); reply = addGrMsg('model', ''); }
     showGrReply(reply, answerHtml(text) + sourcesHtml(sources));
+    renderGrFaqs(sources.length ? latestFaqs : []);
   } catch (e) {
     if (run !== grChatRun) return;
     asked.remove(); wait.remove(); if (reply) reply.remove(); addGrMsg('err', esc(e.message));
@@ -1178,6 +1199,7 @@ $('grQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey
 $('grNewSession').onclick = () => { openGrSession(null); $('grQ').value = ''; $('grQ').focus(); };
 $('grSessions').addEventListener('change', () => { openGrSession($('grSessions').value || null); $('grQ').focus(); });
 $('grMsgs').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); } });
+$('grFaqsList').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); } });
 
 /* ---------------- Settings (.env) ---------------- */
 let SETTINGS = [];
