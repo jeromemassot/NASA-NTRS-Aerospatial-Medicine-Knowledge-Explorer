@@ -51,6 +51,7 @@ SPAN_EXPORT_DELAY_MS = 500  # how quickly finished spans reach the dashboard
 # Loggers routed to the dashboard's Logs tab, with the minimum level kept.
 # google_genai._api_client carries the SDK's 429/transient retry notices.
 _LOGGER_LEVELS = {
+    "Agents": logging.INFO,
     "agents": logging.INFO,
     "google_genai._api_client": logging.INFO,
     "google_adk": logging.WARNING,
