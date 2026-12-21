@@ -130,11 +130,11 @@ def drain_elements(session_id: str) -> list[GraphElementGroup]:
 
 
 class FaqResult(TypedDict):
-    id:        str
-    condition: str
-    question:  str
-    answer:    str
-    distance:  float | None   # None only if Firestore omitted the distance; sorted last
+    id:          str
+    document_id: str
+    question:    str
+    answer:      str
+    distance:    float | None   # None only if Firestore omitted the distance; sorted last
 
 
 _faqs_channels: "dict[str, queue.Queue[FaqResult]]" = {}

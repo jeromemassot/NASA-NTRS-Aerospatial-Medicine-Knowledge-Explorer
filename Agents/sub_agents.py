@@ -43,9 +43,9 @@ from google.adk.models.google_llm import Gemini
 from google.genai import Client, types
 
 from .config import AGENT_LOCATION, AGENT_MODEL, AGENT_THINKING_LEVEL, MAX_REFINEMENT_LOOPS
-from .faqs_tools import search_faqs_for_conditions, set_identified_conditions
+from .faqs_tools import search_faqs_by_similarity
 from .local_models import build_local_llm, is_local_model
-from .prompts import INTENT_ROUTER, condition_extraction_instruction, context_checker_instruction, synthesis_instruction
+from .prompts import INTENT_ROUTER, context_checker_instruction, synthesis_instruction
 from .retry import RETRY_OPTIONS, install_retry_logging
 from .routing import reset_route, route_query
 from .tool_agent import ToolAgent
@@ -90,7 +90,6 @@ class PipelineAgents:
 
     intent_router_agent: LlmAgent
     initial_retrieval_agent: ToolAgent
-    condition_extraction_agent: LlmAgent
     faqs_agent: ToolAgent
     context_checker_agent: LlmAgent
     graph_hop_agent: ToolAgent
@@ -156,33 +155,13 @@ def build_agents(model: str) -> PipelineAgents:
     # pipeline.py) so matched FAQ tiles can reach the UI well before the
     # Spanner-graph-based main answer is synthesized.
 
-    condition_extraction_agent = LlmAgent(
-        name="condition_extraction_agent",
-        model=agent_model,
-        generate_content_config=content_config,
-        description=(
-            "Identifies medical condition(s) named or implied in the user's query, "
-            "if any, so the FAQs agent can filter its Firestore lookup by them."
-        ),
-        instruction=condition_extraction_instruction,
-        tools=[set_identified_conditions],
-        # No agent here needs conversation history — everything flows through
-        # session state, and the query is in the instruction. Isolating context
-        # also prevents a real failure mode: under a ParallelAgent, ADK's
-        # default full-history injection includes plain-text "[other_agent]
-        # called tool `X`" mentions for sibling tool calls, and Gemini can echo
-        # one of those names as its own call — "Tool 'X' not found".
-        include_contents="none",
-    )
-
     faqs_agent = ToolAgent(
         name="faqs_agent",
         description=(
-            "Queries the Firestore FAQs collection for question/answer pairs "
-            "matching the identified condition(s), ranked by similarity to the "
-            "user's query. No-ops if no condition was identified."
+            "Queries the Firestore FAQs collection (`nasa-db` / `faqs`) for "
+            "question/answer pairs ranked by cosine similarity to the user's query."
         ),
-        steps=[search_faqs_for_conditions],
+        steps=[search_faqs_by_similarity],
     )
 
     # ── Tier 2: sufficiency check ─────────────────────────────────────────────
@@ -271,7 +250,6 @@ def build_agents(model: str) -> PipelineAgents:
     return PipelineAgents(
         intent_router_agent=intent_router_agent,
         initial_retrieval_agent=initial_retrieval_agent,
-        condition_extraction_agent=condition_extraction_agent,
         faqs_agent=faqs_agent,
         context_checker_agent=context_checker_agent,
         graph_hop_agent=graph_hop_agent,
@@ -290,7 +268,6 @@ DEFAULT_AGENTS = build_agents(AGENT_MODEL)
 
 intent_router_agent = DEFAULT_AGENTS.intent_router_agent
 initial_retrieval_agent = DEFAULT_AGENTS.initial_retrieval_agent
-condition_extraction_agent = DEFAULT_AGENTS.condition_extraction_agent
 faqs_agent = DEFAULT_AGENTS.faqs_agent
 context_checker_agent = DEFAULT_AGENTS.context_checker_agent
 graph_hop_agent = DEFAULT_AGENTS.graph_hop_agent

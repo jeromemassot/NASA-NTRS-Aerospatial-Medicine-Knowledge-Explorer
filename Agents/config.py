@@ -166,7 +166,7 @@ TELEMETRY_RETENTION_DAYS  = int(os.environ.get("TELEMETRY_RETENTION_DAYS", "7"))
 # Separate database from the Spanner knowledge graph — holds pre-generated
 # question/answer pairs per medical condition, searched via a composite
 # (condition ASC, vector VECTOR) index.
-FAQS_DATABASE_ID = os.environ.get("FAQS_DATABASE_ID", "sch-db")
+FAQS_DATABASE_ID = os.environ.get("FAQS_DATABASE_ID", "nasa-db")
 FAQS_COLLECTION  = "faqs"
 FAQS_TOP_K       = 5   # QA pairs returned per identified condition
 

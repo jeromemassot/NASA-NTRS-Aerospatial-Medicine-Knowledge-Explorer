@@ -93,11 +93,10 @@ def _build_root_agent(
     faqs_pipeline = SequentialAgent(
         name="faqs_pipeline",
         description=(
-            "Identifies medical condition(s) in the user query and looks up "
-            "matching FAQ pairs from Firestore — independent of, and typically "
-            "much faster than, kb_answer_pipeline."
+            "Runs a direct Firestore vector similarity lookup on the NASA FAQs "
+            "collection — independent of, and faster than, kb_answer_pipeline."
         ),
-        sub_agents=[agents.condition_extraction_agent, agents.faqs_agent],
+        sub_agents=[agents.faqs_agent],
     )
 
     kb_and_faqs = ParallelAgent(

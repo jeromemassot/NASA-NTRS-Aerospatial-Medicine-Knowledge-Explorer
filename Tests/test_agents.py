@@ -6,9 +6,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from Agents import config, helpers, pipeline, queries, routing, tools
+from Agents import config, faqs_tools, helpers, pipeline, queries, routing, tools
 from Agents.server import app
-from Agents.streaming import drain_elements
+from Agents.streaming import drain_elements, drain_faqs
 from fastapi.testclient import TestClient
 from google.adk.agents import LoopAgent, ParallelAgent, SequentialAgent
 from google.adk.runners import Runner
@@ -61,6 +61,33 @@ def test_config_defaults_match_spanner_and_embedding_model() -> None:
     assert config.TKD == "top_k_documents"
     assert config.EFI == "expanded_fact_ids"
     assert config.EMBEDDING_MODEL == "gemini-embedding-2"
+    assert config.FAQS_DATABASE_ID == "nasa-db"
+
+
+def test_faqs_search_by_similarity_streams_results(monkeypatch) -> None:
+    ctx = _make_tool_context()
+    ctx.state[config.Q] = "How is ultrasound used in space?"
+
+    monkeypatch.setattr(faqs_tools, "embed_for_faqs", lambda q: [0.1] * 768)
+    monkeypatch.setattr(
+        faqs_tools,
+        "_run_faq_search",
+        lambda emb, top_k: [
+            {
+                "id": "faq1",
+                "document_id": "20100042629",
+                "question": "How is ultrasound used in space?",
+                "answer": "For crew medical imaging.",
+                "distance": 0.08,
+            }
+        ],
+    )
+
+    msg = asyncio.run(faqs_tools.search_faqs_by_similarity(ctx))
+    assert "1 question/answer pair(s) found" in msg
+    drained = drain_faqs("test-session-1")
+    assert len(drained) == 1
+    assert drained[0]["document_id"] == "20100042629"
 
 
 def test_helpers_row_mappers_and_staging() -> None:
@@ -216,8 +243,9 @@ def test_graphrag_chat_multiturn_session_persistence(tmp_path, monkeypatch) -> N
     async def fake_run_turn(session_id: str, prompt_text: str, emit):
         seen_prompts.append(prompt_text)
         sources = [{"id": "20100042629", "title": "Bone Density Recovery"}]
-        emit({"sources": sources})
-        return f"Answer for: {prompt_text}", sources
+        faqs = [{"id": "faq1", "document_id": "20100042629", "question": "Q?", "answer": "A.", "distance": 0.1}]
+        emit({"sources": sources, "faqs": faqs})
+        return f"Answer for: {prompt_text}", sources, faqs
 
     monkeypatch.setattr(chat, "_run_turn", fake_run_turn)
 
