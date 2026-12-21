@@ -126,7 +126,7 @@ from .config import (
     running_on_cloud_run,
 )
 from .clients import _clients, embed
-from .faqs_clients import resolve_condition_case
+from .faqs_clients import get_faqs_db
 from .helpers import answer_text
 from .live_proxy import router as live_proxy_router
 from .local_models import fetch_local_models, is_local_model
@@ -193,7 +193,7 @@ def _warm_up() -> None:
     with db.snapshot() as snapshot:
         list(snapshot.execute_sql("SELECT 1"))
     embed("warm up")
-    resolve_condition_case("")
+    get_faqs_db()
 
 
 async def _warm_up_in_background() -> None:

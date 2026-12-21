@@ -114,7 +114,7 @@ async def main() -> None:
             # Relay any FAQ matches streamed by the parallel faqs_agent branch —
             # these typically arrive well before synthesis_agent's final answer.
             for faq in drain_faqs(session_id):
-                print(f"  [faqs stream] condition={faq['condition']!r} "
+                print(f"  [faqs stream] document_id={faq['document_id']!r} "
                       f"question={faq['question']!r} distance={faq['distance']:.4f}")
 
             # synthesis_agent after a search, or the retrieval gate's direct
