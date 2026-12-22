@@ -289,3 +289,13 @@ def test_force_gemini_bypasses_local_model(isolated, gemini, bot, monkeypatch):
     gemini.replies = [[text_chunk('Forced.')], [text_chunk('Topic')]]
     events2 = list(bot.ask(SID, 'Hi again', force_gemini=True))
     assert [e.get('text') for e in events2 if 'text' in e] == ['Forced.']
+
+
+def test_session_store_delete(tmp_path):
+    store = chatbot.SessionStore(tmp_path / 'sessions.db')
+    store.add_turn(SID, 'Q1', 'A1', [], title='First')
+    assert len(store.sessions()) == 1
+    assert store.delete(SID) is True
+    assert store.sessions() == []
+    assert store.messages(SID) == []
+    assert store.delete(SID) is False
