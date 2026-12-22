@@ -265,3 +265,66 @@ def test_graphrag_chat_multiturn_session_persistence(tmp_path, monkeypatch) -> N
     assert sessions[0]["id"] == sid
     msgs = chat.store.messages(sid)
     assert [m["role"] for m in msgs] == ["user", "model", "user", "model"]
+
+
+def test_model_armor_redaction_and_cloud_logging(monkeypatch):
+    import json
+    import logging
+    from types import SimpleNamespace
+
+    from Agents.telemetry import model_armor
+    from Agents.telemetry.setup import CloudRunJsonFormatter
+    from opentelemetry.sdk.trace import TracerProvider
+
+    monkeypatch.delenv("MODEL_ARMOR_TEMPLATE", raising=False)
+    assert model_armor.sanitize_user_text("Jane Doe has bone loss") == "Jane Doe has bone loss"
+
+    class FakeClient:
+        def sanitize_user_prompt(self, request):
+            return SimpleNamespace(
+                sanitization_result=SimpleNamespace(
+                    filter_results={
+                        "sdp": SimpleNamespace(
+                            sdp_filter_result=SimpleNamespace(
+                                deidentify_result=SimpleNamespace(
+                                    match_state=model_armor.modelarmor_v1.FilterMatchState.MATCH_FOUND,
+                                    data=SimpleNamespace(text="[PERSON_NAME] has bone loss"),
+                                )
+                            )
+                        )
+                    }
+                )
+            )
+
+        def sanitize_model_response(self, request):
+            return SimpleNamespace(
+                sanitization_result=SimpleNamespace(
+                    filter_results={
+                        "sdp": SimpleNamespace(
+                            sdp_filter_result=SimpleNamespace(
+                                deidentify_result=SimpleNamespace(
+                                    match_state=model_armor.modelarmor_v1.FilterMatchState.MATCH_FOUND,
+                                    data=SimpleNamespace(text="Contact [EMAIL_ADDRESS]"),
+                                )
+                            )
+                        )
+                    }
+                )
+            )
+
+    monkeypatch.setenv("MODEL_ARMOR_TEMPLATE", "projects/p/locations/us-central1/templates/t")
+    monkeypatch.setattr(model_armor, "_get_client", lambda: FakeClient())
+    assert model_armor.sanitize_user_text("Jane Doe has bone loss") == "[PERSON_NAME] has bone loss"
+    assert model_armor.sanitize_model_text("Contact jane@nasa.gov") == "Contact [EMAIL_ADDRESS]"
+
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    formatter = CloudRunJsonFormatter()
+    with tracer.start_as_current_span("test.span") as span:
+        record = logging.LogRecord("Agents.test", logging.INFO, __file__, 1, "hello", (), None)
+        parsed = json.loads(formatter.format(record))
+        assert parsed["severity"] == "INFO"
+        assert parsed["message"] == "hello"
+        expected_trace_id = format(span.get_span_context().trace_id, "032x")
+        assert parsed["logging.googleapis.com/trace"].endswith(f"/traces/{expected_trace_id}")
+        assert parsed["logging.googleapis.com/spanId"] == format(span.get_span_context().span_id, "016x")
