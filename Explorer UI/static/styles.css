@@ -455,6 +455,8 @@ ul.rel li { margin: 5px 0; }
 }
 .chathead span { flex: 1; }
 .chathead select { width: auto; max-width: 320px; padding: 5px 8px; font-size: 12px; }
+.chathead .del-btn:not(:disabled) { color: var(--danger); border-color: #fecaca; }
+.chathead .del-btn:hover:not(:disabled) { background: #fef2f2; border-color: var(--danger); }
 
 .msgs { flex: 1; min-height: 0; overflow: auto; padding: 18px; }
 .msg { max-width: 780px; margin: 0 auto 14px; overflow-wrap: anywhere; line-height: 1.6; }
