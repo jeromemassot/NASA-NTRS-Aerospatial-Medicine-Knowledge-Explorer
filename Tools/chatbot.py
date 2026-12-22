@@ -253,10 +253,17 @@ def _stream_local(
         yield SimpleNamespace(text=None, function_calls=[SimpleNamespace(name=tool_name, args=args)])
 
 
-def stream(system: str, contents: list[dict[str, Any]], tool: dict[str, Any] | None = None) -> Iterator[Any]:
+def stream(
+    system: str,
+    contents: list[dict[str, Any]],
+    tool: dict[str, Any] | None = None,
+    *,
+    force_gemini: bool | None = None,
+) -> Iterator[Any]:
     """Yield the chunks of the model's response as it is written."""
+    use_gemini = settings.force_gemini() if force_gemini is None else force_gemini
     local_url = settings.get_optional(settings.LOCAL_MODEL_URL)
-    if local_url:
+    if local_url and not use_gemini:
         api_key = settings.get_optional(settings.LOCAL_MODEL_API_KEY)
         model_name = settings.get_optional(settings.LOCAL_MODEL_NAME)
         if not model_name:
@@ -277,11 +284,15 @@ def content(role: str, text: str) -> dict[str, Any]:
     return {'role': role, 'parts': [{'text': text}]}
 
 
-def _summarize_topic(history: list[dict[str, Any]]) -> str | None:
+def _summarize_topic(history: list[dict[str, Any]], *, force_gemini: bool | None = None) -> str | None:
     """Return a short main-topic title for the session, or None if summarization fails."""
     prompt = content('user', 'Summarize the main topic of the conversation above in 3 to 7 words.')
     try:
-        raw = ''.join(chunk.text for chunk in stream(TITLE_PROMPT, history + [prompt]) if chunk.text)
+        raw = ''.join(
+            chunk.text
+            for chunk in stream(TITLE_PROMPT, history + [prompt], force_gemini=force_gemini)
+            if chunk.text
+        )
     except Exception:
         return None
     title = ' '.join(raw.split()).strip('"\'.,:;!?-')
@@ -295,7 +306,14 @@ class Chatbot:
         self.index = SemanticIndex()
         self.store = SessionStore()
 
-    def ask(self, session_id: str | None, question: str, allowed: set[str] | None = None) -> Iterator[dict[str, Any]]:
+    def ask(
+        self,
+        session_id: str | None,
+        question: str,
+        allowed: set[str] | None = None,
+        *,
+        force_gemini: bool | None = None,
+    ) -> Iterator[dict[str, Any]]:
         """Answer a question in a session (a new one if session_id is None) and save the turn.
 
         Yields {'sources': [...]} if abstracts are retrieved, {'text': ...} for each piece
@@ -305,12 +323,15 @@ class Chatbot:
         allowed: set of document ids that can be retrieved (default: all).
         """
         session_id = session_id or uuid.uuid4().hex
+        use_gemini = settings.force_gemini() if force_gemini is None else force_gemini
         conversation = [content(m['role'], m['content']) for m in self.store.messages(session_id)[-HISTORY_MESSAGES:]]
         pieces: list[str] = []
         sources: list[dict[str, Any]] = []
         query: str | None = None
         try:
-            for chunk in stream(INTENT_PROMPT, conversation + [content('user', question)], SEARCH_TOOL):
+            for chunk in stream(
+                INTENT_PROMPT, conversation + [content('user', question)], SEARCH_TOOL, force_gemini=use_gemini
+            ):
                 if chunk.function_calls:
                     query = (chunk.function_calls[0].args or {}).get('query') or question
                     break
@@ -318,7 +339,7 @@ class Chatbot:
                     pieces.append(chunk.text)
                     yield {'text': chunk.text}
         except urllib.error.HTTPError as e:
-            if e.code not in (400, 422) or not settings.get_optional(settings.LOCAL_MODEL_URL):
+            if e.code not in (400, 422) or use_gemini or not settings.get_optional(settings.LOCAL_MODEL_URL):
                 raise
             query = question
         if query or not ''.join(pieces).strip():  # neither a reply nor a search: search the question itself
@@ -326,14 +347,16 @@ class Chatbot:
             yield {'sources': sources}
             pieces = []
             prompt = f'<abstracts>\n{abstracts}\n</abstracts>\n\nQuestion: {question}'
-            for chunk in stream(ANSWER_PROMPT, conversation + [content('user', prompt)]):
+            for chunk in stream(ANSWER_PROMPT, conversation + [content('user', prompt)], force_gemini=use_gemini):
                 if chunk.text:
                     pieces.append(chunk.text)
                     yield {'text': chunk.text}
         answer = ''.join(pieces).strip()
         if not answer:
             raise RuntimeError('the model returned an empty answer')
-        title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
+        title = _summarize_topic(
+            conversation + [content('user', question), content('model', answer)], force_gemini=use_gemini
+        )
         self.store.add_turn(session_id, question, answer, sources, title=title)
         yield {'session': session_id}
 

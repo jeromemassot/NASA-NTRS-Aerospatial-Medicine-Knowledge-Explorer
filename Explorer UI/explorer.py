@@ -188,6 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         """{"session": id or null, "question": text, "ids": filtered documents or null if no filter}
         -> one JSON object per line, as the answer is written (see Chatbot.ask), or {"error"}"""
         session, question, ids = body.get('session'), body.get('question'), body.get('ids')
+        force_gemini = body.get('forceGemini')
         bot = self._state('chatbot')
         if session is not None and not (isinstance(session, str) and re.fullmatch(r'[0-9a-f]{32}', session)):
             self.send_json({'error': 'Invalid session'}, 400)
@@ -195,11 +196,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': f'Enter a question of 1 to {MAX_QUESTION_CHARS} characters.'}, 400)
         elif ids is not None and not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)):
             self.send_json({'error': 'Invalid filter'}, 400)
+        elif force_gemini is not None and not isinstance(force_gemini, bool):
+            self.send_json({'error': 'Invalid forceGemini flag'}, 400)
         elif bot is None:
             self.send_json({'error': 'Chat is disabled: see the server console.'}, 503)
         else:
             try:
-                events = bot.ask(session, question.strip(), None if ids is None else set(ids))
+                allowed = None if ids is None else set(ids)
+                events = (
+                    bot.ask(session, question.strip(), allowed, force_gemini=force_gemini)
+                    if force_gemini is not None
+                    else bot.ask(session, question.strip(), allowed)
+                )
                 first = next(events)  # retrieval errors are raised here, while a status can still be sent
             except sys.modules['chatbot'].NoAbstracts as e:
                 self.send_json({'error': str(e)}, 400)
@@ -212,16 +220,23 @@ class Handler(BaseHTTPRequestHandler):
     def post_graphrag_chat(self, body: dict[str, Any]) -> None:
         """{"session": id or null, "question": text} -> NDJSON stream from ADK GraphRAG agents."""
         session, question = body.get('session'), body.get('question')
+        force_gemini = body.get('forceGemini')
         gr = self._state('graphrag_chat')
         if session is not None and not (isinstance(session, str) and re.fullmatch(r'[0-9a-f]{32}', session)):
             self.send_json({'error': 'Invalid session'}, 400)
         elif not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION_CHARS:
             self.send_json({'error': f'Enter a question of 1 to {MAX_QUESTION_CHARS} characters.'}, 400)
+        elif force_gemini is not None and not isinstance(force_gemini, bool):
+            self.send_json({'error': 'Invalid forceGemini flag'}, 400)
         elif gr is None:
             self.send_json({'error': 'GraphRAG chat is disabled: see the server console.'}, 503)
         else:
             try:
-                events = gr.ask(session, question.strip())
+                events = (
+                    gr.ask(session, question.strip(), force_gemini=force_gemini)
+                    if force_gemini is not None
+                    else gr.ask(session, question.strip())
+                )
                 first = next(events)
             except Exception as e:
                 logger.exception('GraphRAG chat failed: %s', e)

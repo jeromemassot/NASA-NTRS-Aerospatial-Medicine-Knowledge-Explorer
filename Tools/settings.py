@@ -18,6 +18,7 @@ TOP_K_MAX = 50
 LOCAL_MODEL_URL = 'LOCAL_MODEL_URL'
 LOCAL_MODEL_API_KEY = 'LOCAL_MODEL_API_KEY'
 LOCAL_MODEL_NAME = 'LOCAL_MODEL_NAME'
+FORCE_GEMINI = 'FORCE_GEMINI'
 SECRET_RE = re.compile(r'KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE', re.I)
 _lock = threading.Lock()
 
@@ -53,6 +54,23 @@ def parse_top_k(value: int | str) -> int:
     return int(value)
 
 
+def parse_bool(value: bool | int | str) -> str:
+    """Normalize a boolean setting to 'true' or 'false'."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    norm = str(value).strip().lower()
+    if norm in ('1', 'true', 'yes', 'on'):
+        return 'true'
+    if norm in ('0', 'false', 'no', 'off', ''):
+        return 'false'
+    raise ValueError(f'{FORCE_GEMINI} must be true or false.')
+
+
+def force_gemini() -> bool:
+    """Return True when Gemini should be used even if a local model server is configured."""
+    return parse_bool(get_optional(FORCE_GEMINI, 'false')) == 'true'
+
+
 def top_k() -> int:
     """Return the number of abstracts retrieved for each question."""
     return parse_top_k(get(TOP_K))
@@ -61,11 +79,15 @@ def top_k() -> int:
 def describe() -> list[dict[str, Any]]:
     """Return the parameters for display. The value of a secret is never included."""
     out = []
-    for name, value in dotenv_values(ENV_PATH, interpolate=False).items():
+    values = dotenv_values(ENV_PATH, interpolate=False)
+    for name, value in values.items():
         secret = bool(SECRET_RE.search(name))
         item = {'name': name, 'secret': secret, 'isSet': bool(value), 'value': '' if secret else value or ''}
         if name == TOP_K:
             item.update(min=1, max=TOP_K_MAX)
+        elif name == FORCE_GEMINI:
+            norm = (value or '').strip().lower()
+            item.update(type='bool', value='true' if norm in ('1', 'true', 'yes', 'on') else 'false')
         out.append(item)
     return out
 
@@ -113,6 +135,8 @@ def update(changes: dict[str, Any]) -> None:
                 value = str(parse_top_k(value))
             elif name == LOCAL_MODEL_URL:
                 value = validate_url(value)
+            elif name == FORCE_GEMINI:
+                value = parse_bool(value)
             line = re.compile(rf'^([ \t]*(?:export[ \t]+)?{re.escape(name)}[ \t]*)(?:=([^\r\n]*))?(?=\r?$)', re.M)
             def replace_line(m: re.Match[str], v: str = value) -> str:
                 return f'{m.group(1)}={quote(v)}{_split_comment(m.group(2) or "")}'

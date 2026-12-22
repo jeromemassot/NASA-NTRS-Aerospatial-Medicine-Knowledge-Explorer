@@ -25,12 +25,14 @@ for _p in (ROOT_DIR, TOOLS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from Agents.config import AGENT_MODEL, APP_NAME, TELEMETRY_CAPTURE_CONTENT  # noqa: E402
+from Agents import local_models as agents_local_models  # noqa: E402
+from Agents.config import AGENT_MODEL, APP_NAME, LOCAL_MODEL_PREFIX, TELEMETRY_CAPTURE_CONTENT  # noqa: E402
 from Agents.helpers import answer_text  # noqa: E402
-from Agents.pipeline import _TELEMETRY_PLUGIN, root_agent  # noqa: E402
+from Agents.pipeline import _TELEMETRY_PLUGIN, _build_root_agent, root_agent  # noqa: E402
 from Agents.retry import run_with_session  # noqa: E402
 from Agents.routing import RETRIEVAL_PIPELINE_NAME  # noqa: E402
 from Agents.streaming import drain_agent_events, drain_elements, drain_faqs  # noqa: E402
+from Agents.sub_agents import build_agents  # noqa: E402
 from Agents.telemetry.attributes import (  # noqa: E402
     ANSWER_TTFT_MS,
     RUN_ANSWER_CHARS,
@@ -47,6 +49,7 @@ from google.genai import types as genai_types  # noqa: E402
 from opentelemetry import trace  # noqa: E402
 from opentelemetry.trace import StatusCode  # noqa: E402
 
+import settings  # noqa: E402
 from chatbot import HISTORY_MESSAGES, SessionStore  # noqa: E402
 
 logger = logging.getLogger("Agents.graphrag_chat")
@@ -102,16 +105,40 @@ def _merge_elements_into_sources(
             })
 
 
+def _resolve_model(force_gemini: bool | None = None) -> str:
+    """Return the effective ADK model: local endpoint if configured and not forced to Gemini."""
+    use_gemini = settings.force_gemini() if force_gemini is None else force_gemini
+    local_url = settings.get_optional(settings.LOCAL_MODEL_URL)
+    local_name = settings.get_optional(settings.LOCAL_MODEL_NAME)
+    if local_url and local_name and not use_gemini:
+        base = local_url.rstrip("/")
+        if base.endswith("/v1"):
+            base = base[:-3]
+        agents_local_models.LMSTUDIO_BASE_URL = base
+        agents_local_models.LMSTUDIO_API_KEY = settings.get_optional(settings.LOCAL_MODEL_API_KEY)
+        return f"{LOCAL_MODEL_PREFIX}{local_name}"
+    return AGENT_MODEL
+
+
 class GraphRAGChat:
     """Multi-turn ADK GraphRAG chatbot backed by SQLite SessionStore."""
 
     def __init__(self, db_path: Path = GRAPHRAG_DB_PATH) -> None:
         self.store = SessionStore(db_path)
         self._session_service = InMemorySessionService()
+        self._active_model = AGENT_MODEL
         self._app = App(name=APP_NAME, root_agent=root_agent, plugins=[_TELEMETRY_PLUGIN])
         self._runner = Runner(app=self._app, session_service=self._session_service)
         self._adk_sessions: set[str] = set()
         self._lock = threading.Lock()
+
+    def _ensure_runner(self, model: str) -> None:
+        if model == self._active_model:
+            return
+        agent = root_agent if model == AGENT_MODEL else _build_root_agent(build_agents(model))[0]
+        self._app = App(name=APP_NAME, root_agent=agent, plugins=[_TELEMETRY_PLUGIN])
+        self._runner = Runner(app=self._app, session_service=self._session_service)
+        self._active_model = model
 
     async def _ensure_adk_session(self, session_id: str) -> None:
         if session_id in self._adk_sessions:
@@ -133,10 +160,11 @@ class GraphRAGChat:
             await self._ensure_adk_session(session_id)
 
         start_ns = time.perf_counter_ns()
+        active_model = getattr(self, "_active_model", AGENT_MODEL)
         run_span = tracer.start_span(
             RUN_SPAN_NAME,
             attributes={
-                RUN_MODEL: AGENT_MODEL,
+                RUN_MODEL: active_model,
                 RUN_SESSION_ID: session_id,
             },
         )
@@ -165,7 +193,7 @@ class GraphRAGChat:
 
         try:
             with trace.use_span(run_span, end_on_exit=False):
-                logger.info("GraphRAG request started: model=%s session=%s", AGENT_MODEL, session_id)
+                logger.info("GraphRAG request started: model=%s session=%s", active_model, session_id)
                 async for event in self._runner.run_async(
                     user_id="explorer_user",
                     session_id=session_id,
@@ -239,9 +267,16 @@ class GraphRAGChat:
 
         return answer, list(sources_by_id.values()), faqs
 
-    def ask(self, session_id: str | None, question: str) -> Iterator[dict[str, Any]]:
+    def ask(
+        self,
+        session_id: str | None,
+        question: str,
+        *,
+        force_gemini: bool | None = None,
+    ) -> Iterator[dict[str, Any]]:
         """Run one multi-turn GraphRAG query and yield NDJSON-ready event dicts."""
         sid = session_id or uuid.uuid4().hex
+        self._ensure_runner(_resolve_model(force_gemini))
         history = self.store.messages(sid) if session_id else []
         prompt_text = _format_turn_message(history, question)
 
