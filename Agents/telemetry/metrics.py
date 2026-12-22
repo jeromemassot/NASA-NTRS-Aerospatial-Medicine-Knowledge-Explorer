@@ -99,6 +99,7 @@ def resolve_agents(spans: list[dict]) -> dict[str, str | None]:
 def _agent_rollups(spans: list[dict], agent_of: dict[str, str | None]) -> list[dict]:
     agent_spans: dict[str, list[dict]] = defaultdict(list)
     llm_spans: dict[str, list[dict]] = defaultdict(list)
+    inference_spans: dict[str, list[dict]] = defaultdict(list)
     tool_counts: dict[str, int] = defaultdict(int)
     first_seen: dict[str, int] = {}
 
@@ -112,20 +113,26 @@ def _agent_rollups(spans: list[dict], agent_of: dict[str, str | None]) -> list[d
             agent_spans[agent].append(span)
         elif span["kind"] == "llm":
             llm_spans[agent].append(span)
+        elif span["kind"] == "inference":
+            inference_spans[agent].append(span)
         elif span["kind"] == "tool":
             tool_counts[agent] += 1
 
     # Pipeline order: agents sorted by when they first ran.
+    # ADK 1.x emits "llm" (call_llm) spans with TTFT/tokens; ADK 2.x emits
+    # "inference" (generate_content) spans and records TTFT/tokens on "agent".
     return [
         {
             "agent": agent,
             "invocations": len(agent_spans[agent]),
             "latency_ms": summarize([s["duration_ms"] for s in agent_spans[agent]]),
-            "llm_calls": len(llm_spans[agent]),
-            "llm_latency_ms": summarize([s["duration_ms"] for s in llm_spans[agent]]),
-            "ttft_ms": summarize([s["ttft_ms"] for s in llm_spans[agent] if s["ttft_ms"] is not None]),
+            "llm_calls": len(llm_spans[agent] or inference_spans[agent]),
+            "llm_latency_ms": summarize([s["duration_ms"] for s in (llm_spans[agent] or inference_spans[agent])]),
+            "ttft_ms": summarize([
+                s["ttft_ms"] for s in (llm_spans[agent] or agent_spans[agent]) if s["ttft_ms"] is not None
+            ]),
             "tool_calls": tool_counts[agent],
-            "tokens": _sum_tokens(llm_spans[agent]),
+            "tokens": _sum_tokens(llm_spans[agent] or agent_spans[agent]),
         }
         for agent in sorted(first_seen, key=first_seen.__getitem__)
     ]
@@ -183,6 +190,8 @@ def compute_metrics(
     """
     agent_of = resolve_agents(spans)
     llm = [s for s in spans if s["kind"] == "llm"]
+    inference = [s for s in spans if s["kind"] == "inference"]
+    token_spans = [s for s in spans if s["kind"] in ("llm", "agent")]
     errors = sum(1 for run in runs if run["status"] == "ERROR")
     ttft = [s["ttft_ms"] for s in spans if s["kind"] == "run" and s["ttft_ms"] is not None]
 
@@ -193,10 +202,10 @@ def compute_metrics(
             "error_rate": errors / len(runs) if runs else 0.0,
             "e2e_ms": summarize([run["duration_ms"] for run in runs]),
             "answer_ttft_ms": summarize(ttft),
-            "llm_ttft_ms": summarize([s["ttft_ms"] for s in llm if s["ttft_ms"] is not None]),
-            "llm_calls": len(llm),
+            "llm_ttft_ms": summarize([s["ttft_ms"] for s in token_spans if s["ttft_ms"] is not None]),
+            "llm_calls": len(llm or inference),
             "tool_calls": sum(1 for s in spans if s["kind"] == "tool"),
-            "tokens": _sum_tokens(llm),
+            "tokens": _sum_tokens(token_spans),
         },
         "agents": _agent_rollups(spans, agent_of),
         "tools": _tool_rollups(spans, agent_of),
