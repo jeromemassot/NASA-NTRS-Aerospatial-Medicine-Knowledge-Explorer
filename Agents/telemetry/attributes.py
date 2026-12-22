@@ -24,9 +24,13 @@ and the reader (exporter.py) so the two sides can't drift.
 
 # Request-level root span, one per /api/ask call (server.py).
 RUN_SPAN_NAME = "api.ask"
+CHAT_SPAN_NAME = "api.chat"
+CHAT_TYPE = "app.chat_type"
 RUN_MODEL = "app.model"
 RUN_SESSION_ID = "app.session_id"
 RUN_QUERY = "app.query"               # only set when TELEMETRY_CAPTURE_CONTENT
+RUN_CONTEXT = "app.retrieved_context" # only set when TELEMETRY_CAPTURE_CONTENT
+RUN_ANSWER = "app.answer"             # only set when TELEMETRY_CAPTURE_CONTENT
 RUN_ANSWER_CHARS = "app.answer_chars"
 ANSWER_TTFT_MS = "app.answer_ttft_ms"  # request start -> first synthesis_agent chunk
 
