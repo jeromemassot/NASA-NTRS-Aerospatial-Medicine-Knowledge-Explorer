@@ -448,7 +448,7 @@ def test_chat_error_gives_the_question_back(chat, gemini, replies):
     gemini.replies = replies
     ask(chat, 'My question')
     expect(chat.locator('.msg.err')).to_have_text('Could not answer: network down')
-    expect(chat.locator('.msg.model, .msg.user, .msg.wait')).to_have_count(0)
+    expect(chat.locator('#msgs .msg.model, #msgs .msg.user, #msgs .msg.wait')).to_have_count(0)
     expect(chat.locator('#chatQ')).to_have_value('My question')
     expect(chat.locator('#chatSend')).to_be_enabled()
 
