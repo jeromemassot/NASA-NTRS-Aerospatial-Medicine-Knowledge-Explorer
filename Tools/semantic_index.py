@@ -20,6 +20,7 @@ from functools import lru_cache
 from typing import Any
 
 import numpy as np
+from opentelemetry import trace
 
 import settings
 from ntrs import DOCUMENTS_PATH, INDEX_PATH
@@ -109,8 +110,11 @@ def get_client() -> Any:
 def embed_query(text: str) -> np.ndarray:
     """Return the unit-length embedding of a query (one Vertex AI call, then cached)."""
     from google.genai.types import EmbedContentConfig
-    response = get_client().models.embed_content(
-        model=MODEL, contents=[text], config=EmbedContentConfig(output_dimensionality=DIMENSIONS))
+    with trace.get_tracer(__name__).start_as_current_span(
+        'semantic_index.embed_query', attributes={'app.model': MODEL}
+    ):
+        response = get_client().models.embed_content(
+            model=MODEL, contents=[text], config=EmbedContentConfig(output_dimensionality=DIMENSIONS))
     return normalize(np.array(response.embeddings[0].values, dtype=np.float32))
 
 
@@ -123,12 +127,18 @@ class SemanticIndex:
 
         allowed: set of document ids to search in (default: all).
         """
-        rows = np.arange(len(self.ids)) if allowed is None else \
-            np.array([i for i, doc_id in enumerate(self.ids) if doc_id in allowed], dtype=int)
-        if not rows.size:
-            return []
-        scores = self.vectors[rows] @ embed_query(text)
-        return [(self.ids[rows[i]], float(scores[i])) for i in np.argsort(-scores)[:k]]
+        with trace.get_tracer(__name__).start_as_current_span('semantic_index.search') as span:
+            rows = np.arange(len(self.ids)) if allowed is None else \
+                np.array([i for i, doc_id in enumerate(self.ids) if doc_id in allowed], dtype=int)
+            span.set_attribute('app.top_k', k)
+            span.set_attribute('app.candidate_count', int(rows.size))
+            if not rows.size:
+                span.set_attribute('app.result_count', 0)
+                return []
+            scores = self.vectors[rows] @ embed_query(text)
+            results = [(self.ids[rows[i]], float(scores[i])) for i in np.argsort(-scores)[:k]]
+            span.set_attribute('app.result_count', len(results))
+            return results
 
 
 def main() -> None:

@@ -5,8 +5,11 @@ space medicine are answered directly. For the others, the SEMANTIC_TOP_K (.env) 
 abstracts are retrieved and given to Gemini as context. Conversations are stored by session id in SQLite.
 """
 import json
+import logging
 import os
 import sqlite3
+import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -16,8 +19,38 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from opentelemetry import trace
+from opentelemetry.trace import StatusCode
+
 import settings
 from semantic_index import SemanticIndex, get_client
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from Agents.config import TELEMETRY_CAPTURE_CONTENT  # noqa: E402
+from Agents.telemetry.attributes import (  # noqa: E402
+    ANSWER_TTFT_MS,
+    CHAT_SPAN_NAME,
+    CHAT_TYPE,
+    LLM_CACHED_TOKENS,
+    LLM_INPUT_TOKENS,
+    LLM_OUTPUT_TOKENS,
+    LLM_REASONING_TOKENS,
+    LLM_TTFT_MS,
+    RUN_ANSWER,
+    RUN_ANSWER_CHARS,
+    RUN_CONTEXT,
+    RUN_MODEL,
+    RUN_QUERY,
+    RUN_SESSION_ID,
+)
+from Agents.telemetry.cloud_metrics import record_chat_run, record_llm_call  # noqa: E402
+from Agents.telemetry.model_armor import sanitize_model_text, sanitize_user_text  # noqa: E402
+
+logger = logging.getLogger(__name__)
+tracer = trace.get_tracer(__name__)
 
 DB_PATH = Path(
     os.environ.get('CHAT_DB_PATH') or (Path(__file__).resolve().parent.parent / 'Explorer UI' / 'chat_sessions.db')
@@ -315,37 +348,144 @@ class Chatbot:
         allowed: set of document ids that can be retrieved (default: all).
         """
         session_id = session_id or uuid.uuid4().hex
+        question = sanitize_user_text(question)
+        start_ns = time.perf_counter_ns()
+        active_model = (
+            settings.get_optional(settings.LOCAL_MODEL_NAME) or MODEL
+            if settings.get_optional(settings.LOCAL_MODEL_URL)
+            else MODEL
+        )
+        run_span = tracer.start_span(
+            CHAT_SPAN_NAME,
+            attributes={
+                CHAT_TYPE: 'abstracts',
+                RUN_MODEL: active_model,
+                RUN_SESSION_ID: session_id,
+            },
+        )
+        if TELEMETRY_CAPTURE_CONTENT:
+            run_span.set_attribute(RUN_QUERY, question)
+
         conversation = [content(m['role'], m['content']) for m in self.store.messages(session_id)[-HISTORY_MESSAGES:]]
         pieces: list[str] = []
         sources: list[dict[str, Any]] = []
         query: str | None = None
+        answer_ttft_ms: float | None = None
+
+        def _consume_stream(
+            span_name: str,
+            system: str,
+            contents: list[dict[str, Any]],
+            tool: dict[str, Any] | None = None,
+        ) -> Iterator[Any]:
+            call_start_ns = time.perf_counter_ns()
+            first_token_ns: int | None = None
+            last_usage: Any = None
+            span_attrs = {CHAT_TYPE: 'abstracts', RUN_MODEL: active_model}
+            with tracer.start_as_current_span(span_name, attributes=span_attrs) as span:
+                for chunk in stream(system, contents, tool):
+                    has_output = getattr(chunk, 'text', None) or getattr(chunk, 'function_calls', None)
+                    if first_token_ns is None and has_output:
+                        first_token_ns = time.perf_counter_ns()
+                        span.set_attribute(LLM_TTFT_MS, (first_token_ns - call_start_ns) / 1e6)
+                    usage = getattr(chunk, 'usage_metadata', None)
+                    if usage is not None:
+                        last_usage = usage
+                    yield chunk
+                ttft_ms = (first_token_ns - call_start_ns) / 1e6 if first_token_ns is not None else None
+                in_tok = out_tok = think_tok = cached_tok = None
+                if last_usage is not None:
+                    if last_usage.prompt_token_count is not None:
+                        in_tok = int(last_usage.prompt_token_count)
+                        span.set_attribute(LLM_INPUT_TOKENS, in_tok)
+                    if last_usage.candidates_token_count is not None:
+                        out_tok = int(last_usage.candidates_token_count)
+                        span.set_attribute(LLM_OUTPUT_TOKENS, out_tok)
+                    if last_usage.thoughts_token_count is not None:
+                        think_tok = int(last_usage.thoughts_token_count)
+                        span.set_attribute(LLM_REASONING_TOKENS, think_tok)
+                    if last_usage.cached_content_token_count is not None:
+                        cached_tok = int(last_usage.cached_content_token_count)
+                        span.set_attribute(LLM_CACHED_TOKENS, cached_tok)
+                record_llm_call(
+                    chat_type='abstracts',
+                    agent='chatbot',
+                    model=active_model,
+                    ttft_ms=ttft_ms,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    reasoning_tokens=think_tok,
+                    cached_tokens=cached_tok,
+                )
+
         try:
-            for chunk in stream(INTENT_PROMPT, conversation + [content('user', question)], SEARCH_TOOL):
-                if chunk.function_calls:
-                    query = (chunk.function_calls[0].args or {}).get('query') or question
-                    break
-                if chunk.text:
-                    pieces.append(chunk.text)
-                    yield {'text': chunk.text}
-        except urllib.error.HTTPError as e:
-            if e.code not in (400, 422) or not settings.get_optional(settings.LOCAL_MODEL_URL):
-                raise
-            query = question
-        if query or not ''.join(pieces).strip():  # neither a reply nor a search: search the question itself
-            sources, abstracts = self.retrieve(query or question, allowed)
-            yield {'sources': sources}
-            pieces = []
-            prompt = f'<abstracts>\n{abstracts}\n</abstracts>\n\nQuestion: {question}'
-            for chunk in stream(ANSWER_PROMPT, conversation + [content('user', prompt)]):
-                if chunk.text:
-                    pieces.append(chunk.text)
-                    yield {'text': chunk.text}
-        answer = ''.join(pieces).strip()
-        if not answer:
-            raise RuntimeError('the model returned an empty answer')
-        title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
-        self.store.add_turn(session_id, question, answer, sources, title=title)
-        yield {'session': session_id}
+            with trace.use_span(run_span, end_on_exit=False):
+                logger.info('Abstracts chat started: model=%s session=%s', active_model, session_id)
+                try:
+                    for chunk in _consume_stream(
+                        'chatbot.intent_and_stream',
+                        INTENT_PROMPT,
+                        conversation + [content('user', question)],
+                        SEARCH_TOOL,
+                    ):
+                        if chunk.function_calls:
+                            query = (chunk.function_calls[0].args or {}).get('query') or question
+                            break
+                        if chunk.text:
+                            if answer_ttft_ms is None:
+                                answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                                run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
+                            pieces.append(chunk.text)
+                            yield {'text': chunk.text}
+                except urllib.error.HTTPError as e:
+                    if e.code not in (400, 422) or not settings.get_optional(settings.LOCAL_MODEL_URL):
+                        raise
+                    query = question
+                if query or not ''.join(pieces).strip():  # neither a reply nor a search: search the question itself
+                    with tracer.start_as_current_span('chatbot.retrieve'):
+                        sources, abstracts = self.retrieve(query or question, allowed)
+                        if TELEMETRY_CAPTURE_CONTENT and abstracts:
+                            run_span.set_attribute(RUN_CONTEXT, sanitize_model_text(abstracts))
+                    yield {'sources': sources}
+                    pieces = []
+                    answer_ttft_ms = None
+                    prompt = f'<abstracts>\n{abstracts}\n</abstracts>\n\nQuestion: {question}'
+                    for chunk in _consume_stream(
+                        'chatbot.answer_stream',
+                        ANSWER_PROMPT,
+                        conversation + [content('user', prompt)],
+                    ):
+                        if chunk.text:
+                            if answer_ttft_ms is None:
+                                answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                                run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
+                            pieces.append(chunk.text)
+                            yield {'text': chunk.text}
+                answer = ''.join(pieces).strip()
+                if not answer:
+                    raise RuntimeError('the model returned an empty answer')
+                redacted_answer = sanitize_model_text(answer) if TELEMETRY_CAPTURE_CONTENT else ''
+                with tracer.start_as_current_span('chatbot.summarize_topic'):
+                    title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
+                self.store.add_turn(session_id, question, answer, sources, title=title)
+                run_span.set_attribute(RUN_ANSWER_CHARS, len(answer))
+                if TELEMETRY_CAPTURE_CONTENT:
+                    run_span.set_attribute(RUN_ANSWER, redacted_answer)
+                run_span.set_status(StatusCode.OK)
+                duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                record_chat_run('abstracts', active_model, 'ok', duration_ms, answer_ttft_ms)
+                logger.info('Abstracts chat completed in %.0f ms (%d-char answer)', duration_ms, len(answer))
+                yield {'session': session_id}
+        except Exception as exc:
+            run_span.set_status(StatusCode.ERROR, str(exc))
+            run_span.record_exception(exc)
+            duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
+            record_chat_run('abstracts', active_model, 'error', duration_ms, answer_ttft_ms)
+            with trace.use_span(run_span, end_on_exit=False):
+                logger.error('Abstracts chat failed: %s', exc, exc_info=True)
+            raise
+        finally:
+            run_span.end()
 
     def retrieve(self, query: str, allowed: set[str] | None) -> tuple[list[dict[str, Any]], str]:
         """Return (sources for display, text of the abstracts) for the closest documents."""

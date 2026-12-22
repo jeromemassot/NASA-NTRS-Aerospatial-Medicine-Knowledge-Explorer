@@ -9,10 +9,12 @@ the simple chatbot's session storage format.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import queue
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -24,17 +26,38 @@ for _p in (ROOT_DIR, TOOLS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from Agents.config import APP_NAME  # noqa: E402
+from Agents.config import AGENT_MODEL, APP_NAME, TELEMETRY_CAPTURE_CONTENT  # noqa: E402
 from Agents.helpers import answer_text  # noqa: E402
 from Agents.pipeline import _TELEMETRY_PLUGIN, root_agent  # noqa: E402
+from Agents.retry import run_with_session  # noqa: E402
 from Agents.routing import RETRIEVAL_PIPELINE_NAME  # noqa: E402
 from Agents.streaming import drain_agent_events, drain_elements, drain_faqs  # noqa: E402
+from Agents.telemetry.attributes import (  # noqa: E402
+    ANSWER_TTFT_MS,
+    CHAT_TYPE,
+    RUN_ANSWER,
+    RUN_ANSWER_CHARS,
+    RUN_CONTEXT,
+    RUN_MODEL,
+    RUN_QUERY,
+    RUN_SESSION_ID,
+    RUN_SPAN_NAME,
+)
+from Agents.telemetry.cloud_metrics import record_chat_run  # noqa: E402
+from Agents.telemetry.model_armor import sanitize_model_text, sanitize_user_text  # noqa: E402
+from google.adk.agents.run_config import RunConfig, StreamingMode  # noqa: E402
 from google.adk.apps import App  # noqa: E402
 from google.adk.runners import Runner  # noqa: E402
 from google.adk.sessions import InMemorySessionService  # noqa: E402
 from google.genai import types as genai_types  # noqa: E402
+from opentelemetry import trace  # noqa: E402
+from opentelemetry.trace import StatusCode  # noqa: E402
 
 from chatbot import HISTORY_MESSAGES, SessionStore  # noqa: E402
+
+logger = logging.getLogger("Agents.graphrag_chat")
+tracer = trace.get_tracer(__name__)
+STREAMING_RUN_CONFIG = RunConfig(streaming_mode=StreamingMode.SSE)
 
 GRAPHRAG_DB_PATH = Path(
     os.environ.get("GRAPHRAG_DB_PATH") or (Path(__file__).resolve().parent / "graphrag_sessions.db")
@@ -117,11 +140,26 @@ class GraphRAGChat:
         with self._lock:
             await self._ensure_adk_session(session_id)
 
+        start_ns = time.perf_counter_ns()
+        run_span = tracer.start_span(
+            RUN_SPAN_NAME,
+            attributes={
+                CHAT_TYPE: "graphrag",
+                RUN_MODEL: AGENT_MODEL,
+                RUN_SESSION_ID: session_id,
+            },
+        )
+        question = getattr(self, "_current_question", "")
+        if TELEMETRY_CAPTURE_CONTENT and question:
+            run_span.set_attribute(RUN_QUERY, question)
+
         message = genai_types.Content(
             role="user",
             parts=[genai_types.Part(text=prompt_text)],
         )
         answer = ""
+        answer_started = False
+        answer_ttft_ms: float | None = None
         sources_by_id: dict[str, dict[str, Any]] = {}
         faqs: list[dict[str, Any]] = []
         seen_faq_ids: set[str] = set()
@@ -133,67 +171,107 @@ class GraphRAGChat:
                     seen_faq_ids.add(fid)
                     faqs.append(dict(item))
 
-        async for event in self._runner.run_async(
-            user_id="explorer_user",
-            session_id=session_id,
-            new_message=message,
-        ):
-            # Drain any streamed graph elements from tools.py
-            new_elements = drain_elements(session_id)
-            if new_elements:
-                _merge_elements_into_sources(new_elements, sources_by_id)
-                emit({"elements": new_elements, "sources": list(sources_by_id.values())})
+        try:
+            with trace.use_span(run_span, end_on_exit=False):
+                logger.info("GraphRAG request started: model=%s session=%s", AGENT_MODEL, session_id)
+                async for event in self._runner.run_async(
+                    user_id="explorer_user",
+                    session_id=session_id,
+                    new_message=message,
+                    run_config=STREAMING_RUN_CONFIG,
+                ):
+                    new_elements = drain_elements(session_id)
+                    if new_elements:
+                        _merge_elements_into_sources(new_elements, sources_by_id)
+                        emit({"elements": new_elements, "sources": list(sources_by_id.values())})
 
-            new_faqs = drain_faqs(session_id)
-            if new_faqs:
-                _collect_faqs(new_faqs)
-                if sources_by_id:
+                    new_faqs = drain_faqs(session_id)
+                    if new_faqs:
+                        _collect_faqs(new_faqs)
+                        if sources_by_id:
+                            emit({"faqs": list(faqs)})
+
+                    drain_agent_events(session_id)
+
+                    author = event.author or ""
+                    if author in ANSWER_AGENTS and not answer_started and answer_text(event.content):
+                        answer_started = True
+                        answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                        run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
+
+                    if author == "initial_retrieval_agent":
+                        emit({"status": "Searching Spanner Graph…"})
+                    elif author in ("graph_hop_agent", "similarity_boost_agent"):
+                        emit({"status": "Expanding via MedicalKnowledgeGraph…"})
+                    elif author == "synthesis_agent" and not event.is_final_response():
+                        emit({"status": "Synthesizing answer…"})
+
+                    if event.partial:
+                        continue
+
+                    if event.is_final_response() and author in ANSWER_AGENTS:
+                        text = answer_text(event.content)
+                        if text:
+                            answer = text
+
+                tail_elements = drain_elements(session_id)
+                if tail_elements:
+                    _merge_elements_into_sources(tail_elements, sources_by_id)
+                    emit({"elements": tail_elements, "sources": list(sources_by_id.values())})
+
+                tail_faqs = drain_faqs(session_id)
+                if tail_faqs:
+                    _collect_faqs(tail_faqs)
+
+                if sources_by_id and faqs:
                     emit({"faqs": list(faqs)})
+                else:
+                    faqs = []
 
-            drain_agent_events(session_id)
-
-            author = event.author or ""
-            if author == "initial_retrieval_agent":
-                emit({"status": "Searching Spanner Graph…"})
-            elif author in ("graph_hop_agent", "similarity_boost_agent"):
-                emit({"status": "Expanding via MedicalKnowledgeGraph…"})
-            elif author == "synthesis_agent" and not event.is_final_response():
-                emit({"status": "Synthesizing answer…"})
-
-            if event.is_final_response() and author in ANSWER_AGENTS:
-                text = answer_text(event.content)
-                if text:
-                    answer = text
-
-        # Final drain in case elements or FAQs were queued on the last event
-        tail_elements = drain_elements(session_id)
-        if tail_elements:
-            _merge_elements_into_sources(tail_elements, sources_by_id)
-            emit({"elements": tail_elements, "sources": list(sources_by_id.values())})
-
-        tail_faqs = drain_faqs(session_id)
-        if tail_faqs:
-            _collect_faqs(tail_faqs)
-
-        if sources_by_id and faqs:
-            emit({"faqs": list(faqs)})
-        else:
-            faqs = []
+                run_span.set_attribute(RUN_ANSWER_CHARS, len(answer))
+                if TELEMETRY_CAPTURE_CONTENT:
+                    if sources_by_id:
+                        facts_summary = "; ".join(
+                            f"{s['id']}: " + " | ".join(f["text"] for f in s["facts"])
+                            for s in sources_by_id.values()
+                        )
+                        run_span.set_attribute(RUN_CONTEXT, sanitize_model_text(facts_summary[:8000]))
+                    if answer:
+                        run_span.set_attribute(RUN_ANSWER, sanitize_model_text(answer))
+                run_span.set_status(StatusCode.OK)
+                duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                record_chat_run("graphrag", AGENT_MODEL, "ok", duration_ms, answer_ttft_ms)
+                logger.info("GraphRAG request completed in %.0f ms (%d-char answer)", duration_ms, len(answer))
+        except Exception as exc:
+            run_span.set_status(StatusCode.ERROR, str(exc))
+            run_span.record_exception(exc)
+            duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
+            record_chat_run("graphrag", AGENT_MODEL, "error", duration_ms, answer_ttft_ms)
+            with trace.use_span(run_span, end_on_exit=False):
+                logger.error("GraphRAG request failed: %s", exc, exc_info=True)
+            raise
+        finally:
+            run_span.end()
 
         return answer, list(sources_by_id.values()), faqs
 
     def ask(self, session_id: str | None, question: str) -> Iterator[dict[str, Any]]:
         """Run one multi-turn GraphRAG query and yield NDJSON-ready event dicts."""
         sid = session_id or uuid.uuid4().hex
+        question = sanitize_user_text(question)
         history = self.store.messages(sid) if session_id else []
         prompt_text = _format_turn_message(history, question)
 
         q: queue.Queue[dict[str, Any] | None] = queue.Queue()
         result_holder: dict[str, Any] = {}
+        self._current_question = question
 
         def _worker() -> None:
             try:
-                answer, sources, faqs = asyncio.run(self._run_turn(sid, prompt_text, q.put))
+                answer, sources, faqs = run_with_session(
+                    sid,
+                    lambda: asyncio.run(self._run_turn(sid, prompt_text, q.put)),
+                )
                 result_holder["answer"] = answer
                 result_holder["sources"] = sources
                 result_holder["faqs"] = faqs

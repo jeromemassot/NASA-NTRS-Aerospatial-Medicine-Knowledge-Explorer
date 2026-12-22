@@ -80,6 +80,14 @@ def _build_state() -> dict[str, Any]:
 def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        telemetry_shutdown = None
+        try:
+            from Agents.telemetry import init_telemetry, shutdown_telemetry
+            init_telemetry()
+            telemetry_shutdown = shutdown_telemetry
+        except Exception as exc:
+            logger.warning('Telemetry disabled (%s).', exc)
+
         if initial_state is not None:
             data_bytes = initial_state.get('data_bytes', b'')
             application.state.data = {
@@ -100,7 +108,11 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
             }
         else:
             application.state.data = _build_state()
-        yield
+        try:
+            yield
+        finally:
+            if telemetry_shutdown is not None:
+                telemetry_shutdown()
 
     application = FastAPI(title='NASA NTRS Space Medicine Explorer', lifespan=lifespan)
     rate_lock = threading.Lock()
