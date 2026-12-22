@@ -28,6 +28,7 @@ chain to its nearest agent span.
 """
 
 from collections import defaultdict
+from typing import Any
 
 TOKEN_FIELDS = ("input_tokens", "reasoning_tokens", "output_tokens", "cached_tokens")
 
@@ -158,7 +159,7 @@ def _tool_rollups(spans: list[dict], agent_of: dict[str, str | None]) -> list[di
 
 def _series(runs: list[dict], since_ns: int, until_ns: int, buckets: int) -> list[dict]:
     width = max(1, (until_ns - since_ns) // buckets)
-    series = [
+    series: list[dict[str, Any]] = [
         {"start_ns": since_ns + i * width, "runs": 0, "errors": 0, "tokens": 0, "e2e_ms": []}
         for i in range(buckets)
     ]
