@@ -645,7 +645,7 @@ function answerHtml(text) {
 
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
-    if (!trimmed) { closeList(); continue; }
+    if (!trimmed) continue;
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) { closeList(); html += '<hr>'; continue; }
     const heading = trimmed.match(/^(#{1,4})\s+(.*)$/);
     if (heading) {
@@ -667,7 +667,7 @@ function answerHtml(text) {
       continue;
     }
     closeList();
-    html += `<p>${inline(trimmed)}</p>`;
+    html += `<p>${inline(line)}</p>`;
   }
   closeList();
   return html;
