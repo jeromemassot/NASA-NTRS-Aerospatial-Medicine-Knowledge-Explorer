@@ -684,6 +684,7 @@ function addMsg(cls, html) {
 function setSession(id) {
   session = id;
   if (id) localStorage.setItem('chatSession', id); else localStorage.removeItem('chatSession');
+  if ($('deleteSession')) $('deleteSession').disabled = !id;
 }
 // The filters on the left also limit the abstracts the chat can retrieve.
 function showChatScope() {
@@ -785,6 +786,23 @@ async function sendChat() {
 $('chatForm').addEventListener('submit', e => { e.preventDefault(); sendChat(); });
 $('chatQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } });
 $('newSession').onclick = () => { openSession(null); $('chatQ').value = ''; $('chatQ').focus(); };
+$('deleteSession').onclick = async () => {
+  if (!session) return;
+  const id = session;
+  $('deleteSession').disabled = true;
+  try {
+    const res = await fetch(`chat/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const msg = res.headers.get('content-type')?.includes('application/json') ? (await res.json()).error : '';
+      throw new Error(msg || `HTTP ${res.status} ${res.statusText}`.trim());
+    }
+    await openSession(null);
+    loadSessions();
+  } catch (e) {
+    addMsg('err', esc(e.message));
+    $('deleteSession').disabled = !session;
+  }
+};
 $('sessions').addEventListener('change', () => { openSession($('sessions').value || null); $('chatQ').focus(); });
 $('msgs').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); centerOn(a.dataset.goto); } });
 
@@ -792,7 +810,11 @@ $('msgs').addEventListener('click', e => { const a = e.target.closest('[data-got
 const GRAPHRAG_INTRO = '<div class="msg wait">Ask a space medicine question — the ADK multi-agent pipeline will search Spanner Graph (Documents + Atomic Facts) and synthesize a grounded answer.</div>';
 let grSession = localStorage.getItem('graphragSession') || null, grChatRun = 0;
 let grChatShare = +localStorage.getItem('grChatShare') || CHAT_SHARE;
-const setGrSession = id => { grSession = id; id ? localStorage.setItem('graphragSession', id) : localStorage.removeItem('graphragSession'); };
+const setGrSession = id => {
+  grSession = id;
+  id ? localStorage.setItem('graphragSession', id) : localStorage.removeItem('graphragSession');
+  if ($('grDeleteSession')) $('grDeleteSession').disabled = !id;
+};
 
 function setGrChatShare(share) {
   const h = $('graphragWrap').clientHeight; if (!h) return;
@@ -1172,6 +1194,23 @@ async function sendGrChat() {
 $('grForm').addEventListener('submit', e => { e.preventDefault(); sendGrChat(); });
 $('grQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendGrChat(); } });
 $('grNewSession').onclick = () => { openGrSession(null); $('grQ').value = ''; $('grQ').focus(); };
+$('grDeleteSession').onclick = async () => {
+  if (!grSession) return;
+  const id = grSession;
+  $('grDeleteSession').disabled = true;
+  try {
+    const res = await fetch(`graphrag-chat/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const msg = res.headers.get('content-type')?.includes('application/json') ? (await res.json()).error : '';
+      throw new Error(msg || `HTTP ${res.status} ${res.statusText}`.trim());
+    }
+    await openGrSession(null);
+    loadGrSessions();
+  } catch (e) {
+    addGrMsg('err', esc(e.message));
+    $('grDeleteSession').disabled = !grSession;
+  }
+};
 $('grSessions').addEventListener('change', () => { openGrSession($('grSessions').value || null); $('grQ').focus(); });
 $('grMsgs').addEventListener('click', e => {
   const tr = e.target.closest('[data-trace]');
