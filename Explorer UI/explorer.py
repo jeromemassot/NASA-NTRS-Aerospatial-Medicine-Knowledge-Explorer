@@ -345,6 +345,31 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(b'Not found', 'text/plain', 404)
 
+    def do_DELETE(self) -> None:
+        if not self.is_local():
+            return
+        path = urlsplit(self.path).path
+        bot = self._state('chatbot')
+        gr = self._state('graphrag_chat')
+        if m := re.fullmatch(r'/chat/([0-9a-f]{32})', path):
+            if bot is None:
+                self.send_json({'error': 'Chat is disabled: see the server console.'}, 503)
+            elif bot.store.delete(m.group(1)):
+                self.send_json({'deleted': m.group(1)})
+            else:
+                self.send_json({'error': 'Session not found'}, 404)
+        elif m := re.fullmatch(r'/graphrag-chat/([0-9a-f]{32})', path):
+            if gr is None:
+                self.send_json({'error': 'GraphRAG chat is disabled: see the server console.'}, 503)
+            elif gr.store.delete(m.group(1)):
+                if hasattr(gr, '_adk_sessions'):
+                    gr._adk_sessions.discard(m.group(1))
+                self.send_json({'deleted': m.group(1)})
+            else:
+                self.send_json({'error': 'Session not found'}, 404)
+        else:
+            self.send_json({'error': 'Not found'}, 404)
+
     def get_telemetry(self, path: str, query: dict[str, list[str]]) -> None:
         """Serve read-only /api/telemetry/* endpoints when telemetry is enabled."""
         try:
