@@ -14,7 +14,7 @@ import queue
 import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -63,7 +63,7 @@ def _format_turn_message(history: list[dict[str, Any]], question: str) -> str:
 
 
 def _merge_elements_into_sources(
-    elements: list[dict[str, Any]],
+    elements: Sequence[Mapping[str, Any]],
     sources_by_id: dict[str, dict[str, Any]],
 ) -> None:
     """Record unique documents and their retrieved atomic facts for persistence."""
@@ -113,7 +113,7 @@ class GraphRAGChat:
         session_id: str,
         prompt_text: str,
         emit: Any,
-    ) -> tuple[str, list[dict[str, Any]]]:
+    ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
         with self._lock:
             await self._ensure_adk_session(session_id)
 
@@ -126,7 +126,7 @@ class GraphRAGChat:
         faqs: list[dict[str, Any]] = []
         seen_faq_ids: set[str] = set()
 
-        def _collect_faqs(items: list[dict[str, Any]]) -> None:
+        def _collect_faqs(items: Sequence[Mapping[str, Any]]) -> None:
             for item in items:
                 fid = item.get("id")
                 if fid and fid not in seen_faq_ids:
