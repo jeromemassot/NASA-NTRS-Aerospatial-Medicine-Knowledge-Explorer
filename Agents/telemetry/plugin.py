@@ -52,6 +52,9 @@ from .attributes import (
     LLM_REASONING_TOKENS,
     LLM_TTFT_MS,
 )
+from .cloud_metrics import record_llm_call
+from .model_armor import is_enabled as model_armor_enabled
+from .model_armor import sanitize_user_text
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +110,12 @@ class TelemetryPlugin(BasePlugin):
         # TTFT tick can never land past the end of the span's bar.
         now_ns = time.time_ns()
         self._drop_stale(now_ns)
+        if model_armor_enabled() and llm_request.contents:
+            for content in llm_request.contents:
+                if getattr(content, "role", None) == "user":
+                    for part in content.parts or ():
+                        if isinstance(part.text, str) and part.text:
+                            part.text = sanitize_user_text(part.text)
         key = self._current_span_key()
         if key is not None:
             span_start_ns = getattr(trace.get_current_span(), "start_time", None)
@@ -143,6 +152,21 @@ class TelemetryPlugin(BasePlugin):
             generation_s = (now_ns - timing.first_chunk_ns) / 1e9
             if usage and usage.candidates_token_count and generation_s > 0:
                 span.set_attribute(LLM_OUTPUT_TOKENS_PER_S, usage.candidates_token_count / generation_s)
+            ttft_ms = (timing.first_chunk_ns - timing.start_ns) / 1e6
+            input_tokens = None
+            if usage and (usage.prompt_token_count is not None or usage.tool_use_prompt_token_count is not None):
+                input_tokens = (usage.prompt_token_count or 0) + (usage.tool_use_prompt_token_count or 0)
+            model_name = getattr(llm_response, "model_version", None) or "gemini"
+            record_llm_call(
+                chat_type="graphrag",
+                agent=callback_context.agent_name,
+                model=model_name,
+                ttft_ms=ttft_ms,
+                input_tokens=input_tokens,
+                output_tokens=usage.candidates_token_count if usage else None,
+                reasoning_tokens=usage.thoughts_token_count if usage else None,
+                cached_tokens=usage.cached_content_token_count if usage else None,
+            )
         return None
 
     async def on_model_error_callback(
