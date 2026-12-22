@@ -340,3 +340,28 @@ def test_telemetry_adk2_agent_tokens_and_ttft(tmp_path):
         assert m['agents'][0]['ttft_ms']['p50'] == 45.0
     finally:
         store.close()
+
+
+def test_delete_sessions(serve, tmp_path):
+    chat_store = chatbot.SessionStore(tmp_path / 'chat.db')
+    gr_store = chatbot.SessionStore(tmp_path / 'gr.db')
+    chat_store.add_turn(SID, 'Q1', 'A1', [], title='Chat 1')
+    gr_store.add_turn(SID, 'Q2', 'A2', [], title='GR 1')
+
+    bot = SimpleNamespace(store=chat_store)
+    gr = SimpleNamespace(store=gr_store, _adk_sessions={SID})
+    port = serve(chatbot=bot, graphrag_chat=gr)
+
+    res1 = request(port, 'DELETE', f'/chat/{SID}')
+    assert res1.status == 200 and json.loads(res1.body) == {'deleted': SID}
+    assert chat_store.sessions() == []
+    assert request(port, 'DELETE', f'/chat/{SID}').status == 404
+
+    res2 = request(port, 'DELETE', f'/graphrag-chat/{SID}')
+    assert res2.status == 200 and json.loads(res2.body) == {'deleted': SID}
+    assert gr_store.sessions() == []
+    assert SID not in gr._adk_sessions
+    assert request(port, 'DELETE', f'/graphrag-chat/{SID}').status == 404
+
+    assert request(serve(), 'DELETE', f'/chat/{SID}').status == 503
+    assert request(port, 'DELETE', '/chat/not-a-sid').status == 404

@@ -269,3 +269,13 @@ def test_list_local_models(monkeypatch):
 
     monkeypatch.setattr(chatbot.urllib.request, 'urlopen', fake_urlopen)
     assert chatbot.list_local_models('http://127.0.0.1:53772') == ['model-a', 'model-b']
+
+
+def test_session_store_delete(tmp_path):
+    store = chatbot.SessionStore(tmp_path / 'sessions.db')
+    store.add_turn(SID, 'Q1', 'A1', [], title='First')
+    assert len(store.sessions()) == 1
+    assert store.delete(SID) is True
+    assert store.sessions() == []
+    assert store.messages(SID) == []
+    assert store.delete(SID) is False
