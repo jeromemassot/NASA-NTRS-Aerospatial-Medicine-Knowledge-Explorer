@@ -23,6 +23,14 @@ A local knowledge base pipeline, semantic search engine, multi-agent GraphRAG sy
 
 ---
 
+<div align="center">
+
+![NTRS Space Medicine Architecture](docs/architecture.jpg)
+
+</div>
+
+---
+
 ## Key Components
 
 ### 1. Standalone Explorer UI (`Explorer UI/explorer.py`, `Explorer UI/data_loader.py`, `Explorer UI/static/`)
