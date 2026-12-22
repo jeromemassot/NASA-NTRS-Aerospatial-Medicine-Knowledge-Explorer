@@ -521,6 +521,8 @@ dialog::backdrop { background: rgba(15, 23, 42, .4); backdrop-filter: blur(2px);
 dialog h2 { font-size: 17px; margin: 0 0 4px; }
 dialog label { display: block; font-size: 12px; font-weight: 600; margin: 12px 0 4px; }
 dialog input { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); font: inherit; }
+dialog label.set-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+dialog label.set-check input[type=checkbox] { width: auto; margin: 0; }
 dialog .hint { font-size: 12px; color: var(--muted); margin: 2px 0; }
 dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 #setMsg { color: var(--danger); font-size: 12px; margin-top: 10px; }

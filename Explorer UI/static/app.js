@@ -750,7 +750,7 @@ async function sendChat() {
   $('chatQ').value = ''; $('chatSend').disabled = true;
   let reply = null;
   try {
-    const res = await fetch('chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session, question, ids})});
+    const res = await fetch('chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session, question, ids, ...(FORCE_GEMINI !== null ? {forceGemini: FORCE_GEMINI} : {})})});
     if (!res.ok) throw new Error((await res.json()).error);
     let text = '', sources = [], saved = null;
     for await (const d of readEvents(res)) {
@@ -1136,7 +1136,7 @@ async function sendGrChat() {
     const res = await fetch('graphrag-chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({session: grSession, question}),
+      body: JSON.stringify({session: grSession, question, ...(FORCE_GEMINI !== null ? {forceGemini: FORCE_GEMINI} : {})}),
     });
     if (!res.ok) throw new Error((await res.json()).error);
     let text = '', sources = [], latestFaqs = [], saved = null, traceId = null;
@@ -1182,25 +1182,55 @@ $('grMsgs').addEventListener('click', e => {
 $('grFaqsList').addEventListener('click', e => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); showDetail(a.dataset.goto); } });
 
 /* ---------------- Settings (.env) ---------------- */
-let SETTINGS = [];
+let SETTINGS = [], FORCE_GEMINI = null;
+(async () => {
+  try {
+    const res = await fetch('settings.json');
+    if (res.ok) {
+      const items = await res.json();
+      const fg = items.find(p => p.name === 'FORCE_GEMINI');
+      if (fg) FORCE_GEMINI = fg.value === 'true';
+    }
+  } catch (e) { /* settings optional */ }
+})();
 $('settings').onclick = async () => {
   $('setMsg').textContent = ''; $('setFields').innerHTML = ''; $('setSave').disabled = true; $('setDlg').showModal();
   try {
     const res = await fetch('settings.json'), d = await res.json();
     if (!res.ok) throw new Error(d.error);
     SETTINGS = d; $('setSave').disabled = false;
+    const fgItem = d.find(p => p.name === 'FORCE_GEMINI');
+    if (fgItem) FORCE_GEMINI = fgItem.value === 'true';
     const hints = {
       LOCAL_MODEL_URL: 'Optional OpenAI-compatible local endpoint (e.g. http://localhost:11434/v1). Leave empty to use Gemini on Vertex AI.',
       LOCAL_MODEL_API_KEY: 'Optional API key if the local endpoint requires authentication.',
       LOCAL_MODEL_NAME: 'Model served by the local endpoint (fetched automatically from the endpoint URL).',
+      FORCE_GEMINI: 'Use Gemini instead of the local model when both a Gemini API key/project and a local model server are configured.',
     };
     const idxByName = Object.fromEntries(d.map((p, i) => [p.name, i]));
+    const updateForceGeminiState = () => {
+      const fgIdx = idxByName.FORCE_GEMINI;
+      if (fgIdx === undefined) return;
+      const cb = $('set' + fgIdx);
+      const urlIdx = idxByName.LOCAL_MODEL_URL;
+      const hasLocal = urlIdx !== undefined && Boolean($('set' + urlIdx).value.trim());
+      const geminiKeys = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'API_KEY', 'GOOGLE_CLOUD_PROJECT'];
+      const hasGemini = geminiKeys.some(k => {
+        const idx = idxByName[k];
+        if (idx === undefined) return false;
+        const p = SETTINGS[idx], val = $('set' + idx).value.trim();
+        if (p.secret) return Boolean(val) || p.isSet;
+        return Boolean(val) && val !== 'your-gcp-project-id';
+      });
+      cb.disabled = !(hasLocal && hasGemini);
+    };
     const fetchLocalModels = async () => {
       const nameIdx = idxByName.LOCAL_MODEL_NAME, urlIdx = idxByName.LOCAL_MODEL_URL;
       if (nameIdx === undefined || urlIdx === undefined) return;
       const sel = $('set' + nameIdx), url = $('set' + urlIdx).value.trim();
       const apiKey = idxByName.LOCAL_MODEL_API_KEY !== undefined ? $('set' + idxByName.LOCAL_MODEL_API_KEY).value.trim() : '';
       const current = sel.value || SETTINGS[nameIdx].value;
+      updateForceGeminiState();
       if (!url) { sel.innerHTML = '<option value="">(using Gemini on Vertex AI)</option>'; sel.disabled = true; return; }
       sel.disabled = true; sel.innerHTML = '<option value="">Loading models…</option>'; $('setMsg').textContent = '';
       try {
@@ -1219,6 +1249,10 @@ $('settings').onclick = async () => {
     };
     $('setFields').innerHTML = d.map((p, i) => {
       const hint = p.max ? `Abstracts retrieved for each chat question (${p.min} to ${p.max}).` : (hints[p.name] || '');
+      if (p.type === 'bool' || p.name === 'FORCE_GEMINI') {
+        const checked = p.value === 'true' ? 'checked' : '';
+        return `<label class="set-check" for="set${i}"><input id="set${i}" type="checkbox" ${checked}> Force Gemini model</label>${hint ? `<p class="hint">${hint}</p>` : ''}`;
+      }
       let input;
       if (p.secret) {
         input = `<input id="set${i}" type="password" autocomplete="new-password" placeholder="${p.isSet ? '•••••••• (leave empty to keep)' : 'not set'}">`;
@@ -1238,17 +1272,26 @@ $('settings').onclick = async () => {
       if (idxByName.LOCAL_MODEL_API_KEY !== undefined) $('set' + idxByName.LOCAL_MODEL_API_KEY).addEventListener('change', fetchLocalModels);
       fetchLocalModels();
     }
+    ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'API_KEY', 'GOOGLE_CLOUD_PROJECT', 'LOCAL_MODEL_URL'].forEach(k => {
+      if (idxByName[k] !== undefined) $('set' + idxByName[k]).addEventListener('input', updateForceGeminiState);
+    });
+    updateForceGeminiState();
   } catch (e) { $('setMsg').textContent = e.message; }
 };
 $('setCancel').onclick = () => $('setDlg').close();
 $('setForm').addEventListener('submit', async e => {
   e.preventDefault();
   const changes = {};
-  SETTINGS.forEach((p, i) => { const v = $('set' + i).value; if (v !== p.value) changes[p.name] = v; });
+  SETTINGS.forEach((p, i) => {
+    const el = $('set' + i);
+    const v = (p.type === 'bool' || p.name === 'FORCE_GEMINI') ? (el.checked ? 'true' : 'false') : el.value;
+    if (v !== p.value) changes[p.name] = v;
+  });
   try {
     if (Object.keys(changes).length) {
       const res = await fetch('settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(changes)});
       if (!res.ok) throw new Error((await res.json()).error);
+      if ('FORCE_GEMINI' in changes) FORCE_GEMINI = changes.FORCE_GEMINI === 'true';
     }
     $('setDlg').close();
   } catch (err) { $('setMsg').textContent = err.message; }
