@@ -799,6 +799,7 @@ async function sendChat() {
     loadSessions();
     if (run !== chatRun) return;
     setSession(saved);
+    if (!reply) { wait.remove(); reply = addMsg('model', ''); }
     showReply(reply, answerHtml(text) + sourcesHtml(sources));
     const before = chatCited.size;
     addCitedFromText(question);
@@ -837,9 +838,15 @@ $('msgs').addEventListener('click', e => { const a = e.target.closest('[data-got
 const GRAPHRAG_INTRO = '<div class="msg wait">Ask a space medicine question — the ADK multi-agent pipeline will search Spanner Graph (Documents + Atomic Facts) and synthesize a grounded answer.</div>';
 let grSession = localStorage.getItem('graphragSession') || null, grChatRun = 0;
 let grChatShare = +localStorage.getItem('grChatShare') || CHAT_SHARE;
+function rememberGrSession(id) {
+  if (!id) return;
+  const known = JSON.parse(localStorage.getItem('graphragSessions') || '[]');
+  if (!known.includes(id)) localStorage.setItem('graphragSessions', JSON.stringify([id, ...known].slice(0, 50)));
+}
 const setGrSession = id => {
   grSession = id;
-  id ? localStorage.setItem('graphragSession', id) : localStorage.removeItem('graphragSession');
+  if (id) { localStorage.setItem('graphragSession', id); rememberGrSession(id); }
+  else localStorage.removeItem('graphragSession');
   if ($('grDeleteSession')) $('grDeleteSession').disabled = !id;
 };
 
@@ -1130,7 +1137,9 @@ function showGrReply(el, html) {
 }
 async function loadGrSessions() {
   let list = [];
-  try { const res = await fetch('graphrag-chat/sessions.json'); if (res.ok) list = await res.json(); } catch (e) { return; }
+  const known = JSON.parse(localStorage.getItem('graphragSessions') || '[]');
+  const qs = known.length ? `?ids=${encodeURIComponent(known.join(','))}` : '';
+  try { const res = await fetch(`graphrag-chat/sessions.json${qs}`); if (res.ok) list = await res.json(); } catch (e) { return; }
   $('grSessions').innerHTML = `<option value="">${list.length ? 'Past sessions…' : 'No past sessions'}</option>` + list.map(s => {
     const title = s.title.length > 60 ? s.title.slice(0, 57) + '…' : s.title;
     return `<option value="${esc(s.id)}">${esc(new Date(s.updated.replace(' ', 'T') + 'Z').toLocaleDateString())} · ${esc(title)}</option>`;
@@ -1204,9 +1213,10 @@ async function sendGrChat() {
       }
     }
     if (!saved) throw new Error('The connection was lost before the end of the answer.');
-    loadGrSessions();
-    if (run !== grChatRun) return;
+    rememberGrSession(saved);
+    if (run !== grChatRun) { loadGrSessions(); return; }
     setGrSession(saved);
+    loadGrSessions();
     if (!reply) { wait.remove(); reply = addGrMsg('model', ''); }
     showGrReply(reply, answerHtml(text) + sourcesHtml(sources));
     renderGrFaqs(sources.length ? latestFaqs : []);
