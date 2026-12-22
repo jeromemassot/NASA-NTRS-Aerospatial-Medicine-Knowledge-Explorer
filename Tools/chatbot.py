@@ -143,6 +143,13 @@ class SessionStore:
             if title:
                 db.execute('UPDATE sessions SET title = ? WHERE id = ?', (title[:200], session_id))
 
+    def delete(self, session_id: str) -> bool:
+        """Delete a saved session and its messages. Returns True if a session existed."""
+        with closing(self._connect()) as db, db:
+            db.execute('DELETE FROM messages WHERE session_id = ?', (session_id,))
+            cur = db.execute('DELETE FROM sessions WHERE id = ?', (session_id,))
+            return cur.rowcount > 0
+
 
 def _models_url(base_url: str) -> str:
     url = base_url.rstrip('/')

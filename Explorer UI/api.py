@@ -178,6 +178,17 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         bot = request.app.state.data.get('chatbot')
         return bot.store.messages(session_id) if bot else []
 
+    @application.delete('/chat/{session_id}')
+    def delete_chat_session(session_id: str, request: Request) -> Response:
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            return JSONResponse({'error': 'Not found'}, status_code=404)
+        bot = request.app.state.data.get('chatbot')
+        if not bot:
+            return JSONResponse({'error': 'Chat is disabled: see the server console.'}, status_code=503)
+        if bot.store.delete(session_id):
+            return JSONResponse({'deleted': session_id})
+        return JSONResponse({'error': 'Session not found'}, status_code=404)
+
     @application.post('/chat')
     def post_chat(body: ChatRequest, request: Request) -> Response:
         cl = request.headers.get('content-length', '')
@@ -242,6 +253,19 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail='Not found')
         gr = request.app.state.data.get('graphrag_chat')
         return gr.store.messages(session_id) if gr else []
+
+    @application.delete('/graphrag-chat/{session_id}')
+    def delete_graphrag_session(session_id: str, request: Request) -> Response:
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            return JSONResponse({'error': 'Not found'}, status_code=404)
+        gr = request.app.state.data.get('graphrag_chat')
+        if not gr:
+            return JSONResponse({'error': 'GraphRAG chat is disabled: see the server console.'}, status_code=503)
+        if gr.store.delete(session_id):
+            if hasattr(gr, '_adk_sessions'):
+                gr._adk_sessions.discard(session_id)
+            return JSONResponse({'deleted': session_id})
+        return JSONResponse({'error': 'Session not found'}, status_code=404)
 
     @application.post('/graphrag-chat')
     def post_graphrag_chat(body: ChatRequest, request: Request) -> Response:
