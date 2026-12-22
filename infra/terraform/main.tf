@@ -16,6 +16,11 @@ locals {
     "storage.googleapis.com",
     "compute.googleapis.com",
     "iap.googleapis.com",
+    "cloudtrace.googleapis.com",
+    "monitoring.googleapis.com",
+    "logging.googleapis.com",
+    "modelarmor.googleapis.com",
+    "dlp.googleapis.com",
   ]
   lb_domain = var.domain_name != "" ? var.domain_name : "${replace(google_compute_global_address.lb_ip.address, ".", "-")}.sslip.io"
 }
@@ -65,6 +70,99 @@ resource "google_project_iam_member" "firestore_viewer" {
   project = var.project_id
   role    = "roles/datastore.viewer"
   member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
+resource "google_project_iam_member" "cloudtrace_agent" {
+  project = var.project_id
+  role    = "roles/cloudtrace.agent"
+  member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
+resource "google_project_iam_member" "monitoring_metric_writer" {
+  project = var.project_id
+  role    = "roles/monitoring.metricWriter"
+  member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
+resource "google_project_iam_member" "logging_writer" {
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
+resource "google_project_iam_member" "modelarmor_user" {
+  project = var.project_id
+  role    = "roles/modelarmor.user"
+  member  = "serviceAccount:${google_service_account.cloudrun.email}"
+}
+
+# ---------------- Model Armor + Cloud DLP PHI Redaction Templates ----------------
+
+resource "google_data_loss_prevention_inspect_template" "phi_inspect" {
+  parent       = "projects/${var.project_id}/locations/${var.region}"
+  display_name = "${var.service_name}-phi-inspect"
+  description  = "Detects PHI/PII infoTypes in chat prompts, retrieved context, and model responses."
+
+  inspect_config {
+    min_likelihood = "POSSIBLE"
+
+    dynamic "info_types" {
+      for_each = [
+        "PERSON_NAME",
+        "EMAIL_ADDRESS",
+        "PHONE_NUMBER",
+        "US_SOCIAL_SECURITY_NUMBER",
+        "DATE_OF_BIRTH",
+        "MEDICAL_RECORD_NUMBER",
+        "STREET_ADDRESS",
+        "IP_ADDRESS",
+      ]
+      content {
+        name = info_types.value
+      }
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_data_loss_prevention_deidentify_template" "phi_redact" {
+  parent       = "projects/${var.project_id}/locations/${var.region}"
+  display_name = "${var.service_name}-phi-redact"
+  description  = "Redacts detected PHI/PII infoTypes with [INFO_TYPE] placeholders."
+
+  deidentify_config {
+    info_type_transformations {
+      transformations {
+        primitive_transformation {
+          replace_with_info_type_config = true
+        }
+      }
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_model_armor_template" "phi_redaction" {
+  project     = var.project_id
+  location    = var.region
+  template_id = "${var.service_name}-phi-redaction"
+
+  filter_config {
+    sdp_settings {
+      advanced_config {
+        inspect_template    = google_data_loss_prevention_inspect_template.phi_inspect.id
+        deidentify_template = google_data_loss_prevention_deidentify_template.phi_redact.id
+      }
+    }
+  }
+
+  template_metadata {
+    enforcement_type = "INSPECT_AND_BLOCK"
+  }
+
+  depends_on = [google_project_service.apis]
 }
 
 # ---------------- Cloud Run Service (behind Global LB + IAP) ----------------
@@ -142,6 +240,22 @@ resource "google_cloud_run_v2_service" "app" {
         name  = "READ_ONLY_SETTINGS"
         value = "1"
       }
+      env {
+        name  = "TELEMETRY_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "TELEMETRY_CAPTURE_CONTENT"
+        value = "true"
+      }
+      env {
+        name  = "MODEL_ARMOR_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "MODEL_ARMOR_TEMPLATE"
+        value = google_model_armor_template.phi_redaction.name
+      }
     }
   }
 
@@ -160,6 +274,10 @@ resource "google_cloud_run_v2_service" "app" {
     google_project_iam_member.vertex_user,
     google_project_iam_member.spanner_reader,
     google_project_iam_member.firestore_viewer,
+    google_project_iam_member.cloudtrace_agent,
+    google_project_iam_member.monitoring_metric_writer,
+    google_project_iam_member.logging_writer,
+    google_project_iam_member.modelarmor_user,
   ]
 }
 
@@ -345,4 +463,148 @@ resource "google_compute_global_forwarding_rule" "http" {
   target                = google_compute_target_http_proxy.http_redirect.id
   port_range            = "80"
   ip_address            = google_compute_global_address.lb_ip.id
+}
+
+# ---------------- Cloud Monitoring Dashboard (Abstracts vs. GraphRAG) ----------------
+
+resource "google_monitoring_dashboard" "chatbot_observability" {
+  project = var.project_id
+  dashboard_json = jsonencode({
+    displayName = "Spatial Medicine — Chatbot Observability (Abstracts & GraphRAG)"
+    mosaicLayout = {
+      columns = 12
+      tiles = [
+        {
+          width  = 6
+          height = 4
+          widget = {
+            title = "Chat Request Rate by Chat Type & Status"
+            xyChart = {
+              dataSets = [{
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = "metric.type=\"workload.googleapis.com/spatial_medicine.chat.requests\""
+                    aggregation = {
+                      alignmentPeriod    = "60s"
+                      perSeriesAligner   = "ALIGN_RATE"
+                      crossSeriesReducer = "REDUCE_SUM"
+                      groupByFields      = ["metric.label.chat_type", "metric.label.status"]
+                    }
+                  }
+                }
+                plotType = "LINE"
+              }]
+            }
+          }
+        },
+        {
+          xPos   = 6
+          width  = 6
+          height = 4
+          widget = {
+            title = "End-to-End Latency p50 / p95 (ms)"
+            xyChart = {
+              dataSets = [
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"workload.googleapis.com/spatial_medicine.chat.duration_ms\""
+                      aggregation = {
+                        alignmentPeriod    = "60s"
+                        perSeriesAligner   = "ALIGN_PERCENTILE_50"
+                        crossSeriesReducer = "REDUCE_MEAN"
+                        groupByFields      = ["metric.label.chat_type"]
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                },
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"workload.googleapis.com/spatial_medicine.chat.duration_ms\""
+                      aggregation = {
+                        alignmentPeriod    = "60s"
+                        perSeriesAligner   = "ALIGN_PERCENTILE_95"
+                        crossSeriesReducer = "REDUCE_MEAN"
+                        groupByFields      = ["metric.label.chat_type"]
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          yPos   = 4
+          width  = 6
+          height = 4
+          widget = {
+            title = "Answer TTFT p50 (ms) & LLM TTFT p50 (ms)"
+            xyChart = {
+              dataSets = [
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"workload.googleapis.com/spatial_medicine.chat.answer_ttft_ms\""
+                      aggregation = {
+                        alignmentPeriod    = "60s"
+                        perSeriesAligner   = "ALIGN_PERCENTILE_50"
+                        crossSeriesReducer = "REDUCE_MEAN"
+                        groupByFields      = ["metric.label.chat_type"]
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                },
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"workload.googleapis.com/spatial_medicine.chat.llm.ttft_ms\""
+                      aggregation = {
+                        alignmentPeriod    = "60s"
+                        perSeriesAligner   = "ALIGN_PERCENTILE_50"
+                        crossSeriesReducer = "REDUCE_MEAN"
+                        groupByFields      = ["metric.label.chat_type", "metric.label.agent"]
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          xPos   = 6
+          yPos   = 4
+          width  = 6
+          height = 4
+          widget = {
+            title = "Token Usage Rate by Chat Type & Token Type"
+            xyChart = {
+              dataSets = [{
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = "metric.type=\"workload.googleapis.com/spatial_medicine.chat.tokens\""
+                    aggregation = {
+                      alignmentPeriod    = "60s"
+                      perSeriesAligner   = "ALIGN_RATE"
+                      crossSeriesReducer = "REDUCE_SUM"
+                      groupByFields      = ["metric.label.chat_type", "metric.label.token_type"]
+                    }
+                  }
+                }
+                plotType = "STACKED_BAR"
+              }]
+            }
+          }
+        }
+      ]
+    }
+  })
+
+  depends_on = [google_project_service.apis]
 }
