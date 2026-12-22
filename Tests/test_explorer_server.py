@@ -383,3 +383,80 @@ def test_telemetry_endpoints(serve, tmp_path, monkeypatch):
         assert request(port, 'GET', '/api/telemetry/metrics?window=bad').status == 400
     finally:
         store.close()
+
+
+def test_telemetry_adk2_agent_tokens_and_ttft(tmp_path):
+    import time
+
+    from Agents.telemetry.metrics import compute_metrics
+    from Agents.telemetry.store import SpanRow, TelemetryStore
+
+    store = TelemetryStore(str(tmp_path / 'telemetry_adk2.db'))
+    now_ns = time.time_ns()
+    trace_id = 'c' * 32
+    store.insert_spans([
+        SpanRow(
+            span_id='1' * 16, trace_id=trace_id, parent_span_id=None, name='api.ask',
+            kind='run', label='gemini-4-hydrogen', start_ns=now_ns - 200_000_000, end_ns=now_ns,
+            duration_ms=200.0, status='OK', error=None, input_tokens=None, output_tokens=None,
+            reasoning_tokens=None, cached_tokens=None, ttft_ms=80.0, attributes_json='{}',
+        ),
+        SpanRow(
+            span_id='2' * 16, trace_id=trace_id, parent_span_id='1' * 16, name='invoke_agent synthesis_agent',
+            kind='agent', label='synthesis_agent', start_ns=now_ns - 180_000_000, end_ns=now_ns - 10_000_000,
+            duration_ms=170.0, status='OK', error=None, input_tokens=1000, output_tokens=200,
+            reasoning_tokens=300, cached_tokens=50, ttft_ms=45.0, attributes_json='{}',
+        ),
+        SpanRow(
+            span_id='3' * 16, trace_id=trace_id, parent_span_id='2' * 16, name='generate_content gemini-4-hydrogen',
+            kind='inference', label='gemini-4-hydrogen', start_ns=now_ns - 170_000_000, end_ns=now_ns - 20_000_000,
+            duration_ms=150.0, status='OK', error=None, input_tokens=None, output_tokens=None,
+            reasoning_tokens=None, cached_tokens=None, ttft_ms=None, attributes_json='{}',
+        ),
+    ])
+    try:
+        [run] = store.list_runs()
+        assert (
+            run['llm_calls'],
+            run['input_tokens'],
+            run['output_tokens'],
+            run['reasoning_tokens'],
+            run['cached_tokens'],
+        ) == (1, 1000, 200, 300, 50)
+        m = compute_metrics(store.spans_since(0), store.runs_since(0), 0, now_ns)
+        assert m['kpis']['llm_calls'] == 1
+        assert m['kpis']['llm_ttft_ms']['p50'] == 45.0
+        assert m['kpis']['tokens'] == {
+            'input_tokens': 1000,
+            'reasoning_tokens': 300,
+            'output_tokens': 200,
+            'cached_tokens': 50,
+        }
+        assert m['agents'][0]['llm_calls'] == 1
+        assert m['agents'][0]['ttft_ms']['p50'] == 45.0
+    finally:
+        store.close()
+
+
+def test_post_chat_and_graphrag_force_gemini(serve):
+    seen = []
+
+    class ForceAwareBot(StubBot):
+        def ask(self, session, question, allowed, *, force_gemini=None):
+            seen.append(('chat', force_gemini))
+            yield from super().ask(session, question, allowed)
+
+    class ForceAwareGr:
+        def __init__(self):
+            self.store = SimpleNamespace(sessions=lambda: [], messages=lambda i: [])
+
+        def ask(self, session, question, *, force_gemini=None):
+            seen.append(('graphrag', force_gemini))
+            yield {'session': SID, 'text': 'ok'}
+
+    port = serve(chatbot=ForceAwareBot({'session': SID, 'text': 'ok'}), graphrag_chat=ForceAwareGr())
+    assert post(port, '/chat', {'question': 'Hi?', 'forceGemini': True}).status == 200
+    assert post(port, '/graphrag-chat', {'question': 'Hi?', 'forceGemini': False}).status == 200
+    assert seen == [('chat', True), ('graphrag', False)]
+    assert post(port, '/chat', {'question': 'Hi?', 'forceGemini': 'yes'}).status == 400
+    assert post(port, '/graphrag-chat', {'question': 'Hi?', 'forceGemini': 1}).status == 400

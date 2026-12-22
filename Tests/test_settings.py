@@ -130,3 +130,18 @@ def test_get_optional_and_local_model_url_validation(isolated):
     assert settings.get_optional('LOCAL_MODEL_URL') == ''
     with pytest.raises(ValueError, match='valid http:// or https:// URL'):
         settings.update({'LOCAL_MODEL_URL': 'ftp://localhost:11434'})
+
+
+def test_force_gemini_setting(isolated):
+    assert settings.force_gemini() is False
+    isolated.env.write_text('FORCE_GEMINI=false\n')
+    items = {i['name']: i for i in settings.describe()}
+    assert items['FORCE_GEMINI'] == {
+        'name': 'FORCE_GEMINI', 'secret': False, 'isSet': True, 'type': 'bool', 'value': 'false',
+    }
+    settings.update({'FORCE_GEMINI': 'true'})
+    assert settings.force_gemini() is True
+    settings.update({'FORCE_GEMINI': '0'})
+    assert settings.force_gemini() is False
+    with pytest.raises(ValueError, match='FORCE_GEMINI must be true or false'):
+        settings.update({'FORCE_GEMINI': 'maybe'})

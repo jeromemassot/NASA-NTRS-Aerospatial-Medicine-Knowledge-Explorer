@@ -269,3 +269,23 @@ def test_list_local_models(monkeypatch):
 
     monkeypatch.setattr(chatbot.urllib.request, 'urlopen', fake_urlopen)
     assert chatbot.list_local_models('http://127.0.0.1:53772') == ['model-a', 'model-b']
+
+
+def test_force_gemini_bypasses_local_model(isolated, gemini, bot, monkeypatch):
+    isolated.env.write_text(
+        isolated.env.read_text() + 'LOCAL_MODEL_URL=http://localhost:11434/v1\nFORCE_GEMINI=true\n'
+    )
+    monkeypatch.setattr(
+        chatbot.urllib.request,
+        'urlopen',
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError('local endpoint must not be called')),
+    )
+    gemini.replies = [[text_chunk('Gemini '), text_chunk('answer.')], [text_chunk('Topic')]]
+    events = list(bot.ask(SID, 'Hi'))
+    assert [e.get('text') for e in events if 'text' in e] == ['Gemini ', 'answer.']
+
+    # Also verify explicit force_gemini=True overrides FORCE_GEMINI=false
+    settings.update({'FORCE_GEMINI': 'false'})
+    gemini.replies = [[text_chunk('Forced.')], [text_chunk('Topic')]]
+    events2 = list(bot.ask(SID, 'Hi again', force_gemini=True))
+    assert [e.get('text') for e in events2 if 'text' in e] == ['Forced.']
