@@ -134,16 +134,19 @@ _RUNS_SELECT = """
 SELECT r.trace_id, r.span_id, r.start_ns, r.duration_ms, r.status, r.error,
        r.ttft_ms AS answer_ttft_ms, r.attributes_json,
        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = r.trace_id) AS span_count,
-       (SELECT COUNT(*) FROM spans s WHERE s.trace_id = r.trace_id AND s.kind = 'llm') AS llm_calls,
+       CASE WHEN EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = r.trace_id AND s.kind = 'llm')
+            THEN (SELECT COUNT(*) FROM spans s WHERE s.trace_id = r.trace_id AND s.kind = 'llm')
+            ELSE (SELECT COUNT(*) FROM spans s WHERE s.trace_id = r.trace_id AND s.kind = 'inference')
+       END AS llm_calls,
        (SELECT COUNT(*) FROM spans s WHERE s.trace_id = r.trace_id AND s.kind = 'tool') AS tool_calls,
        (SELECT COALESCE(SUM(input_tokens), 0) FROM spans s
-         WHERE s.trace_id = r.trace_id AND s.kind = 'llm') AS input_tokens,
+         WHERE s.trace_id = r.trace_id AND s.kind IN ('llm', 'agent')) AS input_tokens,
        (SELECT COALESCE(SUM(output_tokens), 0) FROM spans s
-         WHERE s.trace_id = r.trace_id AND s.kind = 'llm') AS output_tokens,
+         WHERE s.trace_id = r.trace_id AND s.kind IN ('llm', 'agent')) AS output_tokens,
        (SELECT COALESCE(SUM(reasoning_tokens), 0) FROM spans s
-         WHERE s.trace_id = r.trace_id AND s.kind = 'llm') AS reasoning_tokens,
+         WHERE s.trace_id = r.trace_id AND s.kind IN ('llm', 'agent')) AS reasoning_tokens,
        (SELECT COALESCE(SUM(cached_tokens), 0) FROM spans s
-         WHERE s.trace_id = r.trace_id AND s.kind = 'llm') AS cached_tokens
+         WHERE s.trace_id = r.trace_id AND s.kind IN ('llm', 'agent')) AS cached_tokens
 FROM spans r
 WHERE r.kind = 'run'
 """

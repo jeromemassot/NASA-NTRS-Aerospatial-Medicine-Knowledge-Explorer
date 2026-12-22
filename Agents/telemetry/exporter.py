@@ -126,13 +126,15 @@ def to_row(span: ReadableSpan) -> SpanRow:
     end_ns = span.end_time or start_ns
 
     input_tokens = output_tokens = reasoning_tokens = cached_tokens = None
-    if kind == "llm":
+    # ADK 1.x attaches app.tokens.* / app.ttft_ms to "call_llm" ("llm") spans;
+    # ADK 2.x runs model callbacks on the enclosing "invoke_agent" ("agent") span.
+    if kind in ("llm", "agent"):
         input_tokens = _int_or_none(attrs.get(LLM_INPUT_TOKENS))
         output_tokens = _int_or_none(attrs.get(LLM_OUTPUT_TOKENS))
         reasoning_tokens = _int_or_none(attrs.get(LLM_REASONING_TOKENS))
         cached_tokens = _int_or_none(attrs.get(LLM_CACHED_TOKENS))
 
-    ttft = attrs.get(LLM_TTFT_MS) if kind == "llm" else attrs.get(ANSWER_TTFT_MS)
+    ttft = attrs.get(LLM_TTFT_MS) if kind in ("llm", "agent") else attrs.get(ANSWER_TTFT_MS)
 
     context = span.context
     if context is None:  # the SDK sets it on every span it exports
