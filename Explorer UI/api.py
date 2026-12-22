@@ -159,17 +159,17 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         return JSONResponse(content=feat)
 
     @application.get('/chat/sessions.json')
-    def get_sessions(request: Request, ids: str | None = None) -> list[dict[str, Any]]:
+    def get_sessions(request: Request, ids: str | None = None) -> Response:
         bot = request.app.state.data.get('chatbot')
         if not bot:
-            return []
+            return JSONResponse([], headers={'Cache-Control': 'no-store'})
         sessions = bot.store.sessions()
         if _read_only_settings():
             if not ids:
-                return []
+                return JSONResponse([], headers={'Cache-Control': 'no-store'})
             allowed_ids = {s for s in ids.split(',') if re.fullmatch(r'[0-9a-f]{32}', s)}
-            return [s for s in sessions if s['id'] in allowed_ids]
-        return sessions
+            sessions = [s for s in sessions if s['id'] in allowed_ids]
+        return JSONResponse(sessions, headers={'Cache-Control': 'no-store'})
 
     @application.get('/chat/{session_id}.json')
     def get_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
@@ -235,17 +235,17 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         )
 
     @application.get('/graphrag-chat/sessions.json')
-    def get_graphrag_sessions(request: Request, ids: str | None = None) -> list[dict[str, Any]]:
+    def get_graphrag_sessions(request: Request, ids: str | None = None) -> Response:
         gr = request.app.state.data.get('graphrag_chat')
         if not gr:
-            return []
+            return JSONResponse([], headers={'Cache-Control': 'no-store'})
         sessions = gr.store.sessions()
         if _read_only_settings():
             if not ids:
-                return []
+                return JSONResponse([], headers={'Cache-Control': 'no-store'})
             allowed_ids = {s for s in ids.split(',') if re.fullmatch(r'[0-9a-f]{32}', s)}
-            return [s for s in sessions if s['id'] in allowed_ids]
-        return sessions
+            sessions = [s for s in sessions if s['id'] in allowed_ids]
+        return JSONResponse(sessions, headers={'Cache-Control': 'no-store'})
 
     @application.get('/graphrag-chat/{session_id}.json')
     def get_graphrag_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
@@ -364,6 +364,30 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         if not LANDING_HTML.is_file():
             raise HTTPException(status_code=404, detail='Not found')
         return FileResponse(LANDING_HTML, media_type='text/html; charset=utf-8')
+
+    @application.get('/')
+    def get_index() -> Response:
+        return FileResponse(
+            STATIC_DIR / 'index.html',
+            media_type='text/html; charset=utf-8',
+            headers={'Cache-Control': 'no-cache'},
+        )
+
+    @application.get('/app.js')
+    def get_app_js() -> Response:
+        return FileResponse(
+            STATIC_DIR / 'app.js',
+            media_type='application/javascript; charset=utf-8',
+            headers={'Cache-Control': 'no-cache'},
+        )
+
+    @application.get('/styles.css')
+    def get_styles_css() -> Response:
+        return FileResponse(
+            STATIC_DIR / 'styles.css',
+            media_type='text/css; charset=utf-8',
+            headers={'Cache-Control': 'no-cache'},
+        )
 
     application.mount('/', StaticFiles(directory=STATIC_DIR, html=True), name='static')
     return application
