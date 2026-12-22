@@ -5,6 +5,7 @@ The `isolated` fixture applies to all tests: it redirects each path used by the 
 other machines, so running the tests can never change real data or call Vertex AI.
 """
 import json
+import os
 import socket
 import threading
 from http.server import ThreadingHTTPServer
@@ -19,6 +20,9 @@ import external_documents
 import parsing
 import semantic_index
 import settings
+
+# Ensure Agents.config can be imported during test collection when Agents/.env is absent (e.g. CI).
+os.environ.setdefault('GOOGLE_CLOUD_PROJECT', 'test-project')
 
 LOOPBACK = {'127.0.0.1', '::1', 'localhost'}
 ENV_TEXT = ('# Project\nGOOGLE_CLOUD_PROJECT=test-project\nGOOGLE_CLOUD_LOCATION=test-region\n\n'
