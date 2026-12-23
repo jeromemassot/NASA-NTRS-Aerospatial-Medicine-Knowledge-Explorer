@@ -53,7 +53,7 @@ from google.genai import types as genai_types  # noqa: E402
 from opentelemetry import trace  # noqa: E402
 from opentelemetry.trace import StatusCode  # noqa: E402
 
-from chatbot import HISTORY_MESSAGES, SessionStore  # noqa: E402
+from chatbot import HISTORY_MESSAGES, default_session_store  # noqa: E402
 
 logger = logging.getLogger("Agents.graphrag_chat")
 tracer = trace.get_tracer(__name__)
@@ -114,7 +114,7 @@ class GraphRAGChat:
     """Multi-turn ADK GraphRAG chatbot backed by SQLite SessionStore."""
 
     def __init__(self, db_path: Path = GRAPHRAG_DB_PATH) -> None:
-        self.store = SessionStore(db_path)
+        self.store = default_session_store("graphrag", APP_NAME, db_path)
         self._session_service = InMemorySessionService()
         self._app = App(name=APP_NAME, root_agent=root_agent, plugins=[_TELEMETRY_PLUGIN])
         self._runner = Runner(app=self._app, session_service=self._session_service)
@@ -255,11 +255,17 @@ class GraphRAGChat:
 
         return answer, list(sources_by_id.values()), faqs
 
-    def ask(self, session_id: str | None, question: str) -> Iterator[dict[str, Any]]:
+    def ask(
+        self,
+        session_id: str | None,
+        question: str,
+        *,
+        user_id: str = "local_user",
+    ) -> Iterator[dict[str, Any]]:
         """Run one multi-turn GraphRAG query and yield NDJSON-ready event dicts."""
         sid = session_id or uuid.uuid4().hex
         question = sanitize_user_text(question)
-        history = self.store.messages(sid) if session_id else []
+        history = self.store.messages(session_id, user_id=user_id) if session_id else []
         prompt_text = _format_turn_message(history, question)
 
         q: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -302,8 +308,8 @@ class GraphRAGChat:
             answer = "I could not generate an answer from the knowledge base."
 
         title = question.strip()[:80] if not history else None
-        self.store.add_turn(sid, question, answer, sources, title=title)
-        payload: dict[str, Any] = {"text": answer, "sources": sources, "session": sid}
+        saved_id = self.store.add_turn(sid, question, answer, sources, title=title, user_id=user_id)
+        payload: dict[str, Any] = {"text": answer, "sources": sources, "session": saved_id}
         if sources and faqs:
             payload["faqs"] = faqs
         yield payload

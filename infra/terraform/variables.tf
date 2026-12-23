@@ -81,6 +81,12 @@ variable "domain_name" {
   default     = ""
 }
 
+variable "additional_domains" {
+  description = "Additional custom domains to attach to the HTTPS Load Balancer via separate Google-managed SSL certificates."
+  type        = list(string)
+  default     = []
+}
+
 variable "iap_user_email" {
   description = "Google account email authorized to access the app through IAP."
   type        = string
@@ -98,4 +104,16 @@ variable "iap_client_secret" {
   type        = string
   sensitive   = true
   default     = ""
+}
+
+variable "agent_engine_id" {
+  description = "Vertex AI Agent Engine resource ID used as the persistent session store (created once outside Terraform so updates never destroy sessions)."
+  type        = string
+  default     = ""
+}
+
+variable "session_ttl" {
+  description = "Default Vertex AI session expiration TTL (30 days)."
+  type        = string
+  default     = "2592000s"
 }
