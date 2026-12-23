@@ -142,6 +142,18 @@ resource "google_cloud_run_v2_service" "app" {
         name  = "READ_ONLY_SETTINGS"
         value = "1"
       }
+      env {
+        name  = "AGENT_ENGINE_ID"
+        value = var.agent_engine_id
+      }
+      env {
+        name  = "AGENT_ENGINE_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "SESSION_TTL"
+        value = var.session_ttl
+      }
     }
   }
 
@@ -233,6 +245,20 @@ resource "google_compute_managed_ssl_certificate" "lb_cert" {
   }
 }
 
+resource "google_compute_managed_ssl_certificate" "additional_certs" {
+  for_each = toset(var.additional_domains)
+  project  = var.project_id
+  name     = "${var.service_name}-cert-${substr(md5(each.value), 0, 8)}"
+
+  managed {
+    domains = [each.value]
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 resource "google_compute_region_network_endpoint_group" "cloudrun_neg" {
   project               = var.project_id
   name                  = "${var.service_name}-neg"
@@ -306,10 +332,13 @@ resource "google_compute_url_map" "lb" {
 }
 
 resource "google_compute_target_https_proxy" "lb_proxy" {
-  project          = var.project_id
-  name             = "${var.service_name}-https-proxy"
-  url_map          = google_compute_url_map.lb.id
-  ssl_certificates = [google_compute_managed_ssl_certificate.lb_cert.id]
+  project = var.project_id
+  name    = "${var.service_name}-https-proxy"
+  url_map = google_compute_url_map.lb.id
+  ssl_certificates = concat(
+    [google_compute_managed_ssl_certificate.lb_cert.id],
+    [for cert in google_compute_managed_ssl_certificate.additional_certs : cert.id],
+  )
 }
 
 resource "google_compute_global_forwarding_rule" "https" {
