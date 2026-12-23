@@ -89,6 +89,7 @@ class SessionStore:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL DEFAULT 'local_user',
                     title TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
                 CREATE TABLE IF NOT EXISTS messages (
@@ -102,20 +103,30 @@ class SessionStore:
             cols = {row[1] for row in db.execute('PRAGMA table_info(sessions)')}
             if 'title' not in cols:
                 db.execute('ALTER TABLE sessions ADD COLUMN title TEXT')
+            if 'user_id' not in cols:
+                db.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local_user'")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path)
         db.execute('PRAGMA foreign_keys = ON')
         return db
 
-    def messages(self, session_id: str) -> list[dict[str, Any]]:
+    def messages(self, session_id: str, user_id: str = 'local_user') -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
-            rows = db.execute('SELECT role, content, sources FROM messages WHERE session_id = ? ORDER BY id',
-                              (session_id,)).fetchall()
+            rows = db.execute(
+                """
+                SELECT m.role, m.content, m.sources
+                FROM messages m
+                JOIN sessions s ON s.id = m.session_id
+                WHERE m.session_id = ? AND s.user_id = ?
+                ORDER BY m.id
+                """,
+                (session_id, user_id),
+            ).fetchall()
         return [{'role': r, 'content': c, 'sources': json.loads(s)} for r, c, s in rows]
 
-    def sessions(self) -> list[dict[str, Any]]:
-        """Return the saved sessions, most recently used first, titled by their main topic."""
+    def sessions(self, user_id: str = 'local_user') -> list[dict[str, Any]]:
+        """Return the saved sessions for `user_id`, most recently used first."""
         with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT m.session_id, MAX(m.created_at),
@@ -123,32 +134,54 @@ class SessionStore:
                                 (SELECT content FROM messages WHERE session_id = m.session_id ORDER BY id LIMIT 1))
                 FROM messages m
                 JOIN sessions s ON s.id = m.session_id
-                GROUP BY m.session_id ORDER BY MAX(m.id) DESC""").fetchall()
+                WHERE s.user_id = ?
+                GROUP BY m.session_id ORDER BY MAX(m.id) DESC""", (user_id,)).fetchall()
         return [{'id': i, 'updated': updated, 'title': title[:200]} for i, updated, title in rows]
 
     def add_turn(
         self,
-        session_id: str,
+        session_id: str | None,
         question: str,
         answer: str,
         sources: list[dict[str, Any]],
         title: str | None = None,
-    ) -> None:
+        user_id: str = 'local_user',
+    ) -> str:
         """Save a question and its answer together, so a failed answer leaves nothing behind."""
+        sid = session_id or uuid.uuid4().hex
         with closing(self._connect()) as db, db:
-            db.execute('INSERT OR IGNORE INTO sessions (id) VALUES (?)', (session_id,))
+            db.execute('INSERT OR IGNORE INTO sessions (id, user_id) VALUES (?, ?)', (sid, user_id))
             db.executemany('INSERT INTO messages (session_id, role, content, sources) VALUES (?, ?, ?, ?)',
-                           [(session_id, 'user', question, '[]'),
-                            (session_id, 'model', answer, json.dumps(sources, ensure_ascii=False))])
+                           [(sid, 'user', question, '[]'),
+                            (sid, 'model', answer, json.dumps(sources, ensure_ascii=False))])
             if title:
-                db.execute('UPDATE sessions SET title = ? WHERE id = ?', (title[:200], session_id))
+                db.execute('UPDATE sessions SET title = ? WHERE id = ? AND user_id = ?', (title[:200], sid, user_id))
+        return sid
 
-    def delete(self, session_id: str) -> bool:
-        """Delete a saved session and its messages. Returns True if a session existed."""
+    def delete(self, session_id: str, user_id: str = 'local_user') -> bool:
+        """Delete a saved session and its messages for `user_id`. Returns True if a session existed."""
         with closing(self._connect()) as db, db:
+            row = db.execute('SELECT 1 FROM sessions WHERE id = ? AND user_id = ?', (session_id, user_id)).fetchone()
+            if not row:
+                return False
             db.execute('DELETE FROM messages WHERE session_id = ?', (session_id,))
-            cur = db.execute('DELETE FROM sessions WHERE id = ?', (session_id,))
+            cur = db.execute('DELETE FROM sessions WHERE id = ? AND user_id = ?', (session_id, user_id))
             return cur.rowcount > 0
+
+
+def default_session_store(chat_type: str, app_name: str, db_path: Path) -> Any:
+    """Return VertexSessionStore when AGENT_ENGINE_ID is configured, else SQLite SessionStore."""
+    engine_id = os.environ.get('AGENT_ENGINE_ID', '').strip()
+    if engine_id:
+        from vertex_sessions import VertexSessionStore
+        return VertexSessionStore(
+            project=settings.get('GOOGLE_CLOUD_PROJECT'),
+            location=os.environ.get('AGENT_ENGINE_LOCATION', 'us-central1').strip() or 'us-central1',
+            agent_engine_id=engine_id,
+            chat_type=chat_type,
+            app_name=app_name,
+        )
+    return SessionStore(db_path)
 
 
 def _models_url(base_url: str) -> str:
@@ -303,9 +336,16 @@ class Chatbot:
         """documents: {doc_id: {'title', 'year', 'abstract'}}"""
         self.documents = documents
         self.index = SemanticIndex()
-        self.store = SessionStore()
+        self.store = default_session_store('abstracts', 'nasa_abstracts_chat', DB_PATH)
 
-    def ask(self, session_id: str | None, question: str, allowed: set[str] | None = None) -> Iterator[dict[str, Any]]:
+    def ask(
+        self,
+        session_id: str | None,
+        question: str,
+        allowed: set[str] | None = None,
+        *,
+        user_id: str = 'local_user',
+    ) -> Iterator[dict[str, Any]]:
         """Answer a question in a session (a new one if session_id is None) and save the turn.
 
         Yields {'sources': [...]} if abstracts are retrieved, {'text': ...} for each piece
@@ -314,8 +354,10 @@ class Chatbot:
 
         allowed: set of document ids that can be retrieved (default: all).
         """
-        session_id = session_id or uuid.uuid4().hex
-        conversation = [content(m['role'], m['content']) for m in self.store.messages(session_id)[-HISTORY_MESSAGES:]]
+        conversation = [
+            content(m['role'], m['content'])
+            for m in (self.store.messages(session_id, user_id=user_id) if session_id else [])[-HISTORY_MESSAGES:]
+        ]
         pieces: list[str] = []
         sources: list[dict[str, Any]] = []
         query: str | None = None
@@ -344,8 +386,8 @@ class Chatbot:
         if not answer:
             raise RuntimeError('the model returned an empty answer')
         title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
-        self.store.add_turn(session_id, question, answer, sources, title=title)
-        yield {'session': session_id}
+        saved_id = self.store.add_turn(session_id, question, answer, sources, title=title, user_id=user_id)
+        yield {'session': saved_id}
 
     def retrieve(self, query: str, allowed: set[str] | None) -> tuple[list[dict[str, Any]], str]:
         """Return (sources for display, text of the abstracts) for the closest documents."""

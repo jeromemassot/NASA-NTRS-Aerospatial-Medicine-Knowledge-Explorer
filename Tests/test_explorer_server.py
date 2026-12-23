@@ -365,3 +365,40 @@ def test_delete_sessions(serve, tmp_path):
 
     assert request(serve(), 'DELETE', f'/chat/{SID}').status == 503
     assert request(port, 'DELETE', '/chat/not-a-sid').status == 404
+
+
+def test_api_iap_user_isolation(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import api
+
+    monkeypatch.setenv('AGENT_ENGINE_ID', 'eng-123')
+    chat_store = chatbot.SessionStore(tmp_path / 'chat.db')
+    gr_store = chatbot.SessionStore(tmp_path / 'gr.db')
+    chat_store.add_turn('sess-a', 'Q A', 'Ans A', [], title='Title A', user_id='user-a')
+    chat_store.add_turn('sess-b', 'Q B', 'Ans B', [], title='Title B', user_id='user-b')
+    gr_store.add_turn('gr-a', 'GR A', 'Ans GR A', [], title='GR Title A', user_id='user-a')
+
+    bot = SimpleNamespace(store=chat_store)
+    gr = SimpleNamespace(store=gr_store)
+    app = api.create_app({
+        'data_bytes': b'{"records": []}',
+        'features': {},
+        'chatbot': bot,
+        'graphrag_chat': gr,
+        'record_count': 0,
+    })
+    with TestClient(app) as client:
+        h_a = {'X-Goog-Authenticated-User-ID': 'accounts.google.com:user-a'}
+        h_b = {'X-Goog-Authenticated-User-ID': 'accounts.google.com:user-b'}
+
+        assert [s['id'] for s in client.get('/chat/sessions.json', headers=h_a).json()] == ['sess-a']
+        assert [s['id'] for s in client.get('/chat/sessions.json', headers=h_b).json()] == ['sess-b']
+        assert client.get('/chat/sess-a.json', headers=h_b).json() == []
+        assert client.delete('/chat/sess-a', headers=h_b).status_code == 404
+        assert client.delete('/chat/sess-a', headers=h_a).status_code == 200
+
+        assert [s['id'] for s in client.get('/graphrag-chat/sessions.json', headers=h_a).json()] == ['gr-a']
+        assert client.get('/graphrag-chat/sessions.json', headers=h_b).json() == []
+        assert client.delete('/graphrag-chat/gr-a', headers=h_b).status_code == 404
+        assert client.delete('/graphrag-chat/gr-a', headers=h_a).status_code == 200

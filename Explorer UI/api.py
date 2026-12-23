@@ -55,8 +55,28 @@ class LocalModelsRequest(BaseModel):
     apiKey: str | None = Field(default=None)
 
 
+_SESSION_ID_RE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
 def _read_only_settings() -> bool:
     return os.environ.get('READ_ONLY_SETTINGS', '').strip().lower() in ('1', 'true', 'yes')
+
+
+def _current_user_id(request: Request) -> str:
+    """Return the authenticated IAP user id, or 'local_user' when running locally."""
+    raw = (
+        request.headers.get('x-goog-authenticated-user-id')
+        or request.headers.get('x-goog-authenticated-user-email')
+        or ''
+    ).strip()
+    if ':' in raw:
+        raw = raw.split(':', 1)[1]
+    cleaned = re.sub(r'[^A-Za-z0-9_.@-]', '_', raw)[:128]
+    return cleaned or 'local_user'
+
+
+def _vertex_sessions_enabled() -> bool:
+    return bool(os.environ.get('AGENT_ENGINE_ID', '').strip())
 
 
 def _build_state() -> dict[str, Any]:
@@ -163,29 +183,30 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         bot = request.app.state.data.get('chatbot')
         if not bot:
             return JSONResponse([], headers={'Cache-Control': 'no-store'})
-        sessions = bot.store.sessions()
-        if _read_only_settings():
+        user_id = _current_user_id(request)
+        sessions = bot.store.sessions(user_id=user_id)
+        if _read_only_settings() and not _vertex_sessions_enabled():
             if not ids:
                 return JSONResponse([], headers={'Cache-Control': 'no-store'})
-            allowed_ids = {s for s in ids.split(',') if re.fullmatch(r'[0-9a-f]{32}', s)}
+            allowed_ids = {s for s in ids.split(',') if _SESSION_ID_RE.fullmatch(s)}
             sessions = [s for s in sessions if s['id'] in allowed_ids]
         return JSONResponse(sessions, headers={'Cache-Control': 'no-store'})
 
     @application.get('/chat/{session_id}.json')
     def get_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
-        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+        if not _SESSION_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=404, detail='Not found')
         bot = request.app.state.data.get('chatbot')
-        return bot.store.messages(session_id) if bot else []
+        return bot.store.messages(session_id, user_id=_current_user_id(request)) if bot else []
 
     @application.delete('/chat/{session_id}')
     def delete_chat_session(session_id: str, request: Request) -> Response:
-        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+        if not _SESSION_ID_RE.fullmatch(session_id):
             return JSONResponse({'error': 'Not found'}, status_code=404)
         bot = request.app.state.data.get('chatbot')
         if not bot:
             return JSONResponse({'error': 'Chat is disabled: see the server console.'}, status_code=503)
-        if bot.store.delete(session_id):
+        if bot.store.delete(session_id, user_id=_current_user_id(request)):
             return JSONResponse({'deleted': session_id})
         return JSONResponse({'error': 'Session not found'}, status_code=404)
 
@@ -197,7 +218,7 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         if not _check_rate_limit(request):
             return JSONResponse({'error': 'Too many requests. Wait a minute and try again.'}, status_code=429)
         bot = request.app.state.data.get('chatbot')
-        if body.session is not None and not re.fullmatch(r'[0-9a-f]{32}', body.session):
+        if body.session is not None and not _SESSION_ID_RE.fullmatch(body.session):
             return JSONResponse({'error': 'Invalid session'}, status_code=400)
         if body.ids is not None and len(body.ids) > MAX_CHAT_IDS:
             return JSONResponse({'error': 'Too many document IDs in filter'}, status_code=400)
@@ -210,8 +231,9 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
             return JSONResponse({'error': 'Chat is disabled: see the server logs.'}, status_code=503)
 
         allowed = None if body.ids is None else set(body.ids)
+        user_id = _current_user_id(request)
         try:
-            events = bot.ask(body.session, body.question.strip(), allowed)
+            events = bot.ask(body.session, body.question.strip(), allowed, user_id=user_id)
             first = next(events)
         except Exception as e:
             if type(e).__name__ == 'NoAbstracts':
@@ -239,29 +261,30 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         gr = request.app.state.data.get('graphrag_chat')
         if not gr:
             return JSONResponse([], headers={'Cache-Control': 'no-store'})
-        sessions = gr.store.sessions()
-        if _read_only_settings():
+        user_id = _current_user_id(request)
+        sessions = gr.store.sessions(user_id=user_id)
+        if _read_only_settings() and not _vertex_sessions_enabled():
             if not ids:
                 return JSONResponse([], headers={'Cache-Control': 'no-store'})
-            allowed_ids = {s for s in ids.split(',') if re.fullmatch(r'[0-9a-f]{32}', s)}
+            allowed_ids = {s for s in ids.split(',') if _SESSION_ID_RE.fullmatch(s)}
             sessions = [s for s in sessions if s['id'] in allowed_ids]
         return JSONResponse(sessions, headers={'Cache-Control': 'no-store'})
 
     @application.get('/graphrag-chat/{session_id}.json')
     def get_graphrag_session_messages(session_id: str, request: Request) -> list[dict[str, Any]]:
-        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+        if not _SESSION_ID_RE.fullmatch(session_id):
             raise HTTPException(status_code=404, detail='Not found')
         gr = request.app.state.data.get('graphrag_chat')
-        return gr.store.messages(session_id) if gr else []
+        return gr.store.messages(session_id, user_id=_current_user_id(request)) if gr else []
 
     @application.delete('/graphrag-chat/{session_id}')
     def delete_graphrag_session(session_id: str, request: Request) -> Response:
-        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+        if not _SESSION_ID_RE.fullmatch(session_id):
             return JSONResponse({'error': 'Not found'}, status_code=404)
         gr = request.app.state.data.get('graphrag_chat')
         if not gr:
             return JSONResponse({'error': 'GraphRAG chat is disabled: see the server console.'}, status_code=503)
-        if gr.store.delete(session_id):
+        if gr.store.delete(session_id, user_id=_current_user_id(request)):
             if hasattr(gr, '_adk_sessions'):
                 gr._adk_sessions.discard(session_id)
             return JSONResponse({'deleted': session_id})
@@ -275,7 +298,7 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         if not _check_rate_limit(request):
             return JSONResponse({'error': 'Too many requests. Wait a minute and try again.'}, status_code=429)
         gr = request.app.state.data.get('graphrag_chat')
-        if body.session is not None and not re.fullmatch(r'[0-9a-f]{32}', body.session):
+        if body.session is not None and not _SESSION_ID_RE.fullmatch(body.session):
             return JSONResponse({'error': 'Invalid session'}, status_code=400)
         if not body.question.strip() or len(body.question) > MAX_QUESTION_CHARS:
             return JSONResponse(
@@ -285,8 +308,9 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
         if gr is None:
             return JSONResponse({'error': 'GraphRAG chat is disabled: see the server logs.'}, status_code=503)
 
+        user_id = _current_user_id(request)
         try:
-            events = gr.ask(body.session, body.question.strip())
+            events = gr.ask(body.session, body.question.strip(), user_id=user_id)
             first = next(events)
         except Exception as e:
             logger.exception('GraphRAG chat failed: %s', e)

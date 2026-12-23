@@ -279,3 +279,68 @@ def test_session_store_delete(tmp_path):
     assert store.sessions() == []
     assert store.messages(SID) == []
     assert store.delete(SID) is False
+
+
+def test_session_store_user_isolation(tmp_path):
+    store = chatbot.SessionStore(tmp_path / 'sessions.db')
+    store.add_turn(SID, 'User A Q', 'User A A', [], title='A', user_id='user-a')
+    assert [s['id'] for s in store.sessions(user_id='user-a')] == [SID]
+    assert store.sessions(user_id='user-b') == []
+    assert store.messages(SID, user_id='user-b') == []
+    assert store.delete(SID, user_id='user-b') is False
+    assert store.delete(SID, user_id='user-a') is True
+
+
+def test_vertex_session_store(monkeypatch):
+    from types import SimpleNamespace
+
+    import vertex_sessions
+
+    sessions_db = {}
+
+    class FakeVertexService:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def create_session(self, *, app_name, user_id, state=None, **kwargs):
+            sid = 'v-sess-1'
+            s = SimpleNamespace(
+                id=sid, app_name=app_name, user_id=user_id,
+                state=dict(state or {}), last_update_time=1700000000.0,
+                events=[], ttl=kwargs.get('ttl'),
+            )
+            sessions_db[(user_id, sid)] = s
+            return s
+
+        async def get_session(self, *, app_name, user_id, session_id):
+            return sessions_db.get((user_id, session_id))
+
+        async def list_sessions(self, *, app_name, user_id=None):
+            return SimpleNamespace(
+                sessions=[s for (uid, _), s in sessions_db.items() if uid == user_id]
+            )
+
+        async def append_event(self, session, event):
+            session.events.append(event)
+            if event.actions and event.actions.state_delta:
+                session.state.update(event.actions.state_delta)
+            return event
+
+        async def delete_session(self, *, app_name, user_id, session_id):
+            sessions_db.pop((user_id, session_id), None)
+
+    monkeypatch.setattr(vertex_sessions, 'VertexAiSessionService', FakeVertexService)
+    store = vertex_sessions.VertexSessionStore(
+        project='p', location='us-central1', agent_engine_id='eng-1',
+        chat_type='abstracts', app_name='nasa_abstracts_chat',
+    )
+    sid = store.add_turn(None, 'Bone loss?', 'Yes.', [{'id': BONE}], title='Bone', user_id='alice')
+    assert sid == 'v-sess-1'
+    assert sessions_db[('alice', sid)].ttl == '2592000s'
+    assert [s['title'] for s in store.sessions(user_id='alice')] == ['Bone']
+    assert store.sessions(user_id='bob') == []
+    msgs = store.messages(sid, user_id='alice')
+    assert [m['role'] for m in msgs] == ['user', 'model']
+    assert msgs[1]['sources'] == [{'id': BONE}]
+    assert store.delete(sid, user_id='bob') is False
+    assert store.delete(sid, user_id='alice') is True
