@@ -17,6 +17,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const debounce = (fn, ms=200) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; };
 
 fetch('data.json').then(r => r.json()).then(d => {
+  if (d.readOnlySettings && $('settings')) $('settings').remove();
   DATA = d.records; EXT = d.external; EXT_KIND = d.externalKind || {}; EXT_PDF = d.externalPdf || {}; FEAT = d.features || {};
   for (const r of DATA) {
     r._authors = r.authors.join('; ');
@@ -1252,7 +1253,6 @@ $('grFaqsList').addEventListener('click', e => { const a = e.target.closest('[da
 
 /* ---------------- Settings (.env) ---------------- */
 let SETTINGS = [];
-fetch('settings.json').then(res => { if (res.status === 403 && $('settings')) $('settings').remove(); }).catch(() => {});
 $('settings').onclick = async () => {
   $('setMsg').textContent = ''; $('setFields').innerHTML = ''; $('setSave').disabled = true; $('setDlg').showModal();
   try {

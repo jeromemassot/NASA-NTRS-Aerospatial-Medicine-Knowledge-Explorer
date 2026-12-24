@@ -27,9 +27,12 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger(__name__)
 
 EXPLORER_DIR = Path(__file__).resolve().parent
-TOOLS_DIR = EXPLORER_DIR.parent / 'Tools'
+ROOT_DIR = EXPLORER_DIR.parent
+TOOLS_DIR = ROOT_DIR / 'Tools'
 if str(EXPLORER_DIR) not in sys.path:
     sys.path.insert(0, str(EXPLORER_DIR))
+if str(ROOT_DIR) not in sys.path:
+    sys.path.append(str(ROOT_DIR))
 if str(TOOLS_DIR) not in sys.path:
     sys.path.append(str(TOOLS_DIR))
 
@@ -81,6 +84,7 @@ def _vertex_sessions_enabled() -> bool:
 
 def _build_state() -> dict[str, Any]:
     data, features = explorer.load_data()
+    data['readOnlySettings'] = _read_only_settings()
     records = data['records']
     data_bytes = json.dumps(data, ensure_ascii=False).encode('utf-8')
     settings_mod, bot = explorer.load_tools(records)
@@ -248,7 +252,7 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
             events = bot.ask(body.session, body.question.strip(), allowed, user_id=user_id)
             first = next(events)
         except Exception as e:
-            if type(e).__name__ == 'NoAbstracts':
+            if type(e).__name__ in ('NoAbstracts', 'PromptBlockedError'):
                 return JSONResponse({'error': str(e)}, status_code=400)
             logger.exception('Chat failed: %s', e)
             return JSONResponse({'error': explorer.chat_error(e)}, status_code=502)
@@ -325,6 +329,8 @@ def create_app(initial_state: dict[str, Any] | None = None) -> FastAPI:
             events = gr.ask(body.session, body.question.strip(), user_id=user_id)
             first = next(events)
         except Exception as e:
+            if type(e).__name__ == 'PromptBlockedError':
+                return JSONResponse({'error': str(e)}, status_code=400)
             logger.exception('GraphRAG chat failed: %s', e)
             return JSONResponse({'error': explorer.chat_error(e)}, status_code=502)
 
