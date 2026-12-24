@@ -1,6 +1,8 @@
 provider "google" {
-  project = var.project_id
-  region  = var.region
+  project               = var.project_id
+  region                = var.region
+  user_project_override = true
+  billing_project       = var.project_id
 }
 
 data "google_project" "current" {
@@ -150,6 +152,15 @@ resource "google_model_armor_template" "phi_redaction" {
   template_id = "${var.service_name}-phi-redaction"
 
   filter_config {
+    pi_and_jailbreak_filter_settings {
+      filter_enforcement = "ENABLED"
+      confidence_level   = "MEDIUM_AND_ABOVE"
+    }
+
+    malicious_uri_filter_settings {
+      filter_enforcement = "ENABLED"
+    }
+
     sdp_settings {
       advanced_config {
         inspect_template    = google_data_loss_prevention_inspect_template.phi_inspect.id
