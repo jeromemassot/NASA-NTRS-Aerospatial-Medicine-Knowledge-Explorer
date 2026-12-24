@@ -3,7 +3,7 @@
 This repository provides a standalone animated landing page at [`landing/index.html`](../landing/index.html) designed for **Pattern A**:
 
 1. **Public Landing Backend (no IAP):**
-   - Upload `landing/index.html` to a public Cloud Storage bucket (e.g., `gs://nasa_projects_landing/index.html`) configured as a **Backend Bucket** on your Global External Application Load Balancer.
+   - Upload `landing/index.html` to a public Cloud Storage bucket (e.g., `gs://<your-landing-bucket>/index.html`) configured as a **Backend Bucket** on your Global External Application Load Balancer.
    - Route `/` (and `/index.html`) in the Load Balancer URL map to this Backend Bucket.
    - Unauthenticated visitors see the animated Space Medicine landing page without hitting IAP.
 

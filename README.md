@@ -71,7 +71,7 @@ A three-tab HTML/CSS/JS application served on Cloud Run by **FastAPI + Uvicorn**
 - **Table:** Filter NTRS documents by metadata, document type, keywords, and search queries, with CSV export and a document detail drawer (keywords, atomic facts, Q&As, related documents, and PDF links).
 - **Abstracts Chat:** Interactive citation **Graph** (`Cited in conversation only` or full filtered collection) paired with a multi-turn semantic RAG chatbot (`Tools/chatbot.py`), persistent session history, and session deletion (`DELETE /chat/{session_id}`).
 - **GraphRAG Chat:** Multi-turn **Google ADK** GraphRAG pipeline (`Explorer UI/graphrag_chat.py`) visualizing retrieved Documents and Atomic Facts in real time, displaying a **Related FAQs** sidebar from Firestore, and supporting session deletion (`DELETE /graphrag-chat/{session_id}`).
-- **GCS-Backed Data & Caching:** Streams `documents.jsonl` (`DOCUMENTS_GCS_URI`) and `abstracts.npz` (`INDEX_GCS_URI`) from `gs://nasa_projects/ntrs_documents/data/` at startup, serves `/data.json` with `gzip` compression and `ETag` / `If-None-Match` (`304 Not Modified`), and streams PDFs in 64 KiB chunks.
+- **GCS-Backed Data & Caching:** Streams `documents.jsonl` (`DOCUMENTS_GCS_URI`) and `abstracts.npz` (`INDEX_GCS_URI`) from `gs://<your-data-bucket>/ntrs_documents/data/` at startup, serves `/data.json` with `gzip` compression and `ETag` / `If-None-Match` (`304 Not Modified`), and streams PDFs in 64 KiB chunks.
 - **Read-Only Cloud Mode (`READ_ONLY_SETTINGS=1`):** `/data.json` advertises `readOnlySettings: true` so the UI removes the settings icon without probing `/settings.json`, while `/settings.json`, `/settings`, and `/local-models` return `403`.
 - **Public Endpoint Guardrails:** `POST /chat` and `POST /graphrag-chat` enforce `MAX_BODY_BYTES` (`2_000_000`), `MAX_CHAT_IDS` (`50_000`), and per-IP sliding-window rate limiting (`CHAT_RATE_LIMIT_PER_MIN`, default `20/min`).
 - **Theme Switcher:** `System` / `Light` / `Dark` switcher in the top toolbar (persisted in `localStorage`).
@@ -134,7 +134,7 @@ sequenceDiagram
 Traffic is routed through a **Global External Application Load Balancer** using **Pattern A** (a public landing page in front of an IAP-protected Cloud Run backend):
 
 1. **Public Landing Page (`/` → GCS Backend Bucket):**
-   - [`landing/index.html`](landing/index.html) is hosted in `gs://nasa_projects_landing` (multi-region `US`, Cloud CDN enabled) and served at `/` without authentication.
+   - [`landing/index.html`](landing/index.html) is hosted in `gs://<your-landing-bucket>` (multi-region `US`, Cloud CDN enabled) and served at `/` without authentication.
    - Terraform tracks `source_md5hash` on `index.html`, so updating `landing/index.html` and running `terraform apply` updates the bucket object automatically.
 2. **IAP-Protected Explorer (`/app/` → Serverless NEG → Cloud Run):**
    - Requests to `/app` redirect (`301`) to `/app/`, and `/app/*` is rewritten (`path_prefix_rewrite = "/"`) to the Cloud Run Serverless NEG backend (`spatial-medicine-explorer-app-backend`).
@@ -155,10 +155,12 @@ Traffic is routed through a **Global External Application Load Balancer** using 
 ### 1. Provision Infrastructure with Terraform
 ```powershell
 cd infra/terraform
+cp backend.hcl.example backend.hcl
 cp terraform.tfvars.example terraform.tfvars
-# Fill in project_id, domain_name / additional_domains, iap_user_email,
-# iap_client_id, iap_client_secret, and agent_engine_id
-terraform init
+# Fill in your state bucket in backend.hcl, and project_id, gcs_bucket,
+# landing_bucket, domain_name, iap_user_email, iap_client_id,
+# iap_client_secret, and agent_engine_id in terraform.tfvars
+terraform init -backend-config=backend.hcl
 terraform apply
 ```
 
