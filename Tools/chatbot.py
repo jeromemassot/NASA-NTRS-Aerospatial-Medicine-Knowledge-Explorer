@@ -402,6 +402,7 @@ class Chatbot:
                 RUN_SESSION_ID: session_id or '',
             },
         )
+        run_ctx = trace.set_span_in_context(run_span)
         if TELEMETRY_CAPTURE_CONTENT:
             run_span.set_attribute(RUN_QUERY, question)
 
@@ -424,7 +425,8 @@ class Chatbot:
             first_token_ns: int | None = None
             last_usage: Any = None
             span_attrs = {CHAT_TYPE: 'abstracts', RUN_MODEL: active_model}
-            with tracer.start_as_current_span(span_name, attributes=span_attrs) as span:
+            span = tracer.start_span(span_name, context=run_ctx, attributes=span_attrs)
+            try:
                 for chunk in stream(system, contents, tool):
                     has_output = getattr(chunk, 'text', None) or getattr(chunk, 'function_calls', None)
                     if first_token_ns is None and has_output:
@@ -459,66 +461,73 @@ class Chatbot:
                     reasoning_tokens=think_tok,
                     cached_tokens=cached_tok,
                 )
+            except Exception as exc:
+                span.set_status(StatusCode.ERROR, str(exc))
+                span.record_exception(exc)
+                raise
+            finally:
+                span.end()
 
         try:
             with trace.use_span(run_span, end_on_exit=False):
                 logger.info('Abstracts chat started: model=%s session=%s', active_model, session_id)
-                try:
-                    for chunk in _consume_stream(
-                        'chatbot.intent_and_stream',
-                        INTENT_PROMPT,
-                        conversation + [content('user', question)],
-                        SEARCH_TOOL,
-                    ):
-                        if chunk.function_calls:
-                            query = (chunk.function_calls[0].args or {}).get('query') or question
-                            break
-                        if chunk.text:
-                            if answer_ttft_ms is None:
-                                answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
-                                run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
-                            pieces.append(chunk.text)
-                            yield {'text': chunk.text}
-                except urllib.error.HTTPError as e:
-                    if e.code not in (400, 422) or not settings.get_optional(settings.LOCAL_MODEL_URL):
-                        raise
-                    query = question
-                if query or not ''.join(pieces).strip():  # neither a reply nor a search: search the question itself
-                    with tracer.start_as_current_span('chatbot.retrieve'):
-                        sources, abstracts = self.retrieve(query or question, allowed)
-                        if TELEMETRY_CAPTURE_CONTENT and abstracts:
-                            run_span.set_attribute(RUN_CONTEXT, sanitize_model_text(abstracts))
-                    yield {'sources': sources}
-                    pieces = []
-                    answer_ttft_ms = None
-                    prompt = f'<abstracts>\n{abstracts}\n</abstracts>\n\nQuestion: {question}'
-                    for chunk in _consume_stream(
-                        'chatbot.answer_stream',
-                        ANSWER_PROMPT,
-                        conversation + [content('user', prompt)],
-                    ):
-                        if chunk.text:
-                            if answer_ttft_ms is None:
-                                answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
-                                run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
-                            pieces.append(chunk.text)
-                            yield {'text': chunk.text}
-                answer = ''.join(pieces).strip()
-                if not answer:
-                    raise RuntimeError('the model returned an empty answer')
-                redacted_answer = sanitize_model_text(answer) if TELEMETRY_CAPTURE_CONTENT else ''
-                with tracer.start_as_current_span('chatbot.summarize_topic'):
-                    title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
-                saved_id = self.store.add_turn(session_id, question, answer, sources, title=title, user_id=user_id)
-                run_span.set_attribute(RUN_SESSION_ID, saved_id)
-                run_span.set_attribute(RUN_ANSWER_CHARS, len(answer))
-                if TELEMETRY_CAPTURE_CONTENT:
-                    run_span.set_attribute(RUN_ANSWER, redacted_answer)
-                run_span.set_status(StatusCode.OK)
-                duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
-                record_chat_run('abstracts', active_model, 'ok', duration_ms, answer_ttft_ms)
+            try:
+                for chunk in _consume_stream(
+                    'chatbot.intent_and_stream',
+                    INTENT_PROMPT,
+                    conversation + [content('user', question)],
+                    SEARCH_TOOL,
+                ):
+                    if chunk.function_calls:
+                        query = (chunk.function_calls[0].args or {}).get('query') or question
+                        break
+                    if chunk.text:
+                        if answer_ttft_ms is None:
+                            answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                            run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
+                        pieces.append(chunk.text)
+                        yield {'text': chunk.text}
+            except urllib.error.HTTPError as e:
+                if e.code not in (400, 422) or not settings.get_optional(settings.LOCAL_MODEL_URL):
+                    raise
+                query = question
+            if query or not ''.join(pieces).strip():  # neither a reply nor a search: search the question itself
+                with tracer.start_as_current_span('chatbot.retrieve', context=run_ctx):
+                    sources, abstracts = self.retrieve(query or question, allowed)
+                    if TELEMETRY_CAPTURE_CONTENT and abstracts:
+                        run_span.set_attribute(RUN_CONTEXT, sanitize_model_text(abstracts))
+                yield {'sources': sources}
+                pieces = []
+                answer_ttft_ms = None
+                prompt = f'<abstracts>\n{abstracts}\n</abstracts>\n\nQuestion: {question}'
+                for chunk in _consume_stream(
+                    'chatbot.answer_stream',
+                    ANSWER_PROMPT,
+                    conversation + [content('user', prompt)],
+                ):
+                    if chunk.text:
+                        if answer_ttft_ms is None:
+                            answer_ttft_ms = (time.perf_counter_ns() - start_ns) / 1e6
+                            run_span.set_attribute(ANSWER_TTFT_MS, answer_ttft_ms)
+                        pieces.append(chunk.text)
+                        yield {'text': chunk.text}
+            answer = ''.join(pieces).strip()
+            if not answer:
+                raise RuntimeError('the model returned an empty answer')
+            redacted_answer = sanitize_model_text(answer) if TELEMETRY_CAPTURE_CONTENT else ''
+            with tracer.start_as_current_span('chatbot.summarize_topic', context=run_ctx):
+                title = _summarize_topic(conversation + [content('user', question), content('model', answer)])
+            saved_id = self.store.add_turn(session_id, question, answer, sources, title=title, user_id=user_id)
+            run_span.set_attribute(RUN_SESSION_ID, saved_id)
+            run_span.set_attribute(RUN_ANSWER_CHARS, len(answer))
+            if TELEMETRY_CAPTURE_CONTENT:
+                run_span.set_attribute(RUN_ANSWER, redacted_answer)
+            run_span.set_status(StatusCode.OK)
+            duration_ms = (time.perf_counter_ns() - start_ns) / 1e6
+            record_chat_run('abstracts', active_model, 'ok', duration_ms, answer_ttft_ms)
+            with trace.use_span(run_span, end_on_exit=False):
                 logger.info('Abstracts chat completed in %.0f ms (%d-char answer)', duration_ms, len(answer))
-                yield {'session': saved_id}
+            yield {'session': saved_id}
         except Exception as exc:
             run_span.set_status(StatusCode.ERROR, str(exc))
             run_span.record_exception(exc)
