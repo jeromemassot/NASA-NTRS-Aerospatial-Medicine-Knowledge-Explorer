@@ -17,9 +17,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Lint with ruff
-        run: uv run ruff check Tools "Explorer UI" Tests
+        run: uv run ruff check Agents Tools "Explorer UI" Tests
       - name: Type check with mypy
-        run: uv run mypy Tools "Explorer UI"
+        run: uv run mypy Agents Tools "Explorer UI"
       - name: Run unit & server tests
         run: uv run pytest -m "not ui" --cov --cov-report=term-missing
 

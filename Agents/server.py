@@ -108,6 +108,7 @@ from google.genai.errors import ClientError
 from opentelemetry import trace
 from opentelemetry.trace import Span, StatusCode
 
+from .clients import _clients, embed
 from .config import (
     AGENT_MODEL,
     ALLOWED_ORIGINS,
@@ -125,7 +126,6 @@ from .config import (
     TELEMETRY_ENABLED,
     running_on_cloud_run,
 )
-from .clients import _clients, embed
 from .faqs_clients import get_faqs_db
 from .helpers import answer_text
 from .live_proxy import router as live_proxy_router
@@ -503,7 +503,8 @@ event: agent
 data: {"agent": "initial_retrieval_agent", "status": "active", "tool": "", "iteration": 0, "max_iterations": 0}
 
 event: elements
-data: {"retrieval_method": "vector_search", "document": {"id": "...", "kind": "document", "title": "Spaceflight Osteopenia", "text": "..."}, "atomic_fact": {"id": "...", "kind": "atomic_fact", "title": "", "text": "..."}}
+data: {"retrieval_method": "vector_search", "document": {"id": "...", "kind": "document", "title": "..."},
+       "atomic_fact": {"id": "...", "kind": "atomic_fact", "text": "..."}}
 
 event: faqs
 data: {"id": "...", "condition": "Bone Loss", "question": "...", "answer": "...", "distance": 0.12}
@@ -515,7 +516,7 @@ event: answer
 data: {"text": "Microgravity-induced bone loss occurs due to ... (Source: Spaceflight Osteopenia)", "intent": "medical"}
 
 event: failure
-data: {"message": "The Gemini API is still rate-limited (429 RESOURCE_EXHAUSTED) after several automatic retries. Please wait a moment and try again."}
+data: {"message": "The Gemini API is still rate-limited (429 RESOURCE_EXHAUSTED). Please try again."}
 
 event: done
 data: {}
@@ -551,7 +552,9 @@ data: {}
         "`medical` when the knowledge base was searched, or `chitchat` / `off_topic` "
         "when the message was not a health question: `text` is then a short direct "
         "reply and no `elements`/`faqs` events are sent.\n"
-        "- `failure` — `{message}`, sent instead of `answer` if all Gemini retries were exhausted or the pipeline raised any other error (generic message; details stay in the server log/trace).\n"
+        "- `failure` — `{message}`, sent instead of `answer` if all Gemini retries were "
+        "exhausted or the pipeline raised any other error (generic message; details "
+        "stay in the server log/trace).\n"
         "- `done` — `{}`, always the last event; signals the client to close the stream.\n\n"
         "Example raw stream:\n\n```\n" + _ASK_SSE_EXAMPLE + "```"
     ),

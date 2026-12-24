@@ -24,9 +24,9 @@ created once on first access and reused for the lifetime of the process.
 
 import threading
 
-from google.cloud.spanner_v1.database import Database as SpannerDatabase
-from google.cloud import spanner
 from google import genai
+from google.cloud import spanner
+from google.cloud.spanner_v1.database import Database as SpannerDatabase
 from google.genai import types
 
 from .config import AGENT_LOCATION, DATABASE_ID, EMBEDDING_MODEL, INSTANCE_ID, PROJECT_ID

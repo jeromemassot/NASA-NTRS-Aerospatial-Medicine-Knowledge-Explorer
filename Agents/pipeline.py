@@ -57,10 +57,10 @@ state["context_sufficient"] and is referenced by synthesis_agent to calibrate
 confidence language in its answer.
 """
 
-from google.adk.sessions import InMemorySessionService
 from google.adk.agents import ParallelAgent, SequentialAgent
 from google.adk.apps import App
 from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
 
 from .config import AGENT_MODEL, APP_NAME
 from .routing import RETRIEVAL_PIPELINE_NAME, skip_retrieval_unless_medical
