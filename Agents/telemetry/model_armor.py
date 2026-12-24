@@ -105,7 +105,7 @@ def sanitize_user_text(text: str) -> str:
         raise
     except Exception as exc:
         logger.warning("Model Armor prompt sanitization failed: %s", exc)
-        return text
+        raise PromptBlockedError("Content screening is temporarily unavailable; please try again.") from exc
 
 
 def sanitize_model_text(text: str) -> str:
@@ -126,4 +126,4 @@ def sanitize_model_text(text: str) -> str:
         return _extract_redacted(res.sanitization_result, text)
     except Exception as exc:
         logger.warning("Model Armor response sanitization failed: %s", exc)
-        return text
+        return "[REDACTED: Model Armor sanitization unavailable]"

@@ -373,3 +373,24 @@ def test_model_armor_blocks_prompt_injection_and_malicious_uri(monkeypatch):
     monkeypatch.setattr(model_armor, "_get_client", lambda: UriClient())
     with pytest.raises(model_armor.PromptBlockedError, match="malicious URI"):
         model_armor.sanitize_user_text("Visit http://evil.example/payload")
+
+
+def test_model_armor_fails_closed_on_api_error(monkeypatch):
+    import pytest
+    from Agents.telemetry import model_armor
+
+    class BrokenClient:
+        def sanitize_user_prompt(self, request):
+            raise RuntimeError("API unavailable")
+
+        def sanitize_model_response(self, request):
+            raise RuntimeError("API unavailable")
+
+    monkeypatch.setenv("MODEL_ARMOR_TEMPLATE", "projects/p/locations/us-central1/templates/t")
+    monkeypatch.setattr(model_armor, "_get_client", lambda: BrokenClient())
+    with pytest.raises(model_armor.PromptBlockedError, match="temporarily unavailable"):
+        model_armor.sanitize_user_text("My SSN is 123-45-6789")
+    assert (
+        model_armor.sanitize_model_text("Sensitive model output")
+        == "[REDACTED: Model Armor sanitization unavailable]"
+    )
