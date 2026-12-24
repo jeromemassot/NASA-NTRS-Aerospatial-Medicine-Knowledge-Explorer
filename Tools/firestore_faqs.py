@@ -21,7 +21,7 @@ from tenacity import (
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
-PROJECT_ID = os.getenv("GOOGLE_CLOUD_PROJECT", "ai-for-good-projects")
+PROJECT_ID = os.getenv("GOOGLE_CLOUD_PROJECT", "")
 REGION = os.getenv("GOOGLE_CLOUD_LOCATION", "us")
 EMBEDDING_MODEL = "gemini-embedding-2"
 DEFAULT_DATABASE_ID = os.getenv("FIRESTORE_DATABASE_ID", "nasa-db")

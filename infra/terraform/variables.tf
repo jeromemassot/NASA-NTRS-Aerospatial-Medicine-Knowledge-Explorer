@@ -18,7 +18,6 @@ variable "vertex_location" {
 variable "gcs_bucket" {
   description = "Existing GCS bucket containing the NTRS data and NumPy index."
   type        = string
-  default     = "nasa_projects"
 }
 
 variable "gcs_data_prefix" {
@@ -30,7 +29,6 @@ variable "gcs_data_prefix" {
 variable "landing_bucket" {
   description = "Public GCS bucket for the Pattern A landing page."
   type        = string
-  default     = "nasa_projects_landing"
 }
 
 variable "landing_bucket_location" {
@@ -90,7 +88,7 @@ variable "additional_domains" {
 variable "iap_user_email" {
   description = "Google account email authorized to access the app through IAP."
   type        = string
-  default     = "jerome.massot.78@gmail.com"
+  default     = ""
 }
 
 variable "iap_client_id" {

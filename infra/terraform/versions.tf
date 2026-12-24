@@ -2,7 +2,6 @@ terraform {
   required_version = ">= 1.5.0"
 
   backend "gcs" {
-    bucket = "nasa_projects"
     prefix = "terraform"
   }
 

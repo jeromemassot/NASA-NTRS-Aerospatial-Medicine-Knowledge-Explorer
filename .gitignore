@@ -34,5 +34,7 @@ Knowledge Base/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+backend.hcl
+!backend.hcl.example
 tfplan
 *.tfplan
