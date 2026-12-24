@@ -29,11 +29,27 @@ gcloud builds submit $RepoRoot `
     --substitutions "_REGION=$Region,_REPO=$Repo,_SERVICE=$Service,_TAG=$Tag"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$iapAudience = ""
+try {
+    $tfDir = Join-Path $RepoRoot "infra/terraform"
+    $rawAud = (terraform -chdir="$tfDir" output -raw iap_audience 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $rawAud -and $rawAud.StartsWith("/projects/")) {
+        $iapAudience = $rawAud.Trim()
+    }
+} catch {}
+
 Write-Host "Deploying $Image to Cloud Run service $Service ($Region)..."
-gcloud run deploy $Service `
-    --project $ProjectId `
-    --region $Region `
-    --image $Image
+$deployArgs = @(
+    "run", "deploy", $Service,
+    "--project", $ProjectId,
+    "--region", $Region,
+    "--image", $Image
+)
+if ($iapAudience) {
+    Write-Host "Attaching IAP_AUDIENCE=$iapAudience"
+    $deployArgs += @("--update-env-vars", "IAP_AUDIENCE=$iapAudience")
+}
+gcloud @deployArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Done."

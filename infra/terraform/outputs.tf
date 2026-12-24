@@ -27,3 +27,8 @@ output "load_balancer_url" {
   description = "Public HTTPS URL for the landing page (and /app/ for the IAP-protected Explorer)."
   value       = "https://${local.lb_domain}/"
 }
+
+output "iap_audience" {
+  description = "Expected IAP JWT audience for Cloud Run (pass via IAP_AUDIENCE)."
+  value       = "/projects/${data.google_project.current.number}/global/backendServices/${google_compute_backend_service.app_backend.generated_id}"
+}
