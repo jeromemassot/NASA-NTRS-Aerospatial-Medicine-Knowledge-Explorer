@@ -45,11 +45,11 @@ A three-tab HTML/CSS/JS interface served either via FastAPI/Uvicorn (`Explorer U
 ### 2. Multi-Agent GraphRAG (`Agents/`)
 - **ADK Pipeline (`Agents/pipeline.py`, `Agents/sub_agents.py`, `Agents/routing.py`):** Routes queries (`intent_router_agent`), skips retrieval for chitchat/off-topic messages, runs initial Spanner vector search, iteratively expands context via graph hops and similarity boost (`context_refinement_loop`), looks up Firestore FAQs in parallel, and synthesizes cited answers using Gemini on Vertex AI.
 - **Tools & Queries (`Agents/tools.py`, `Agents/faqs_tools.py`, `Agents/queries.py`):** Queries `MedicalKnowledgeGraph` in Cloud Spanner and the `faqs` collection in Cloud Firestore (`nasa-db`), streaming retrieved elements and FAQs to the UI.
-- **Telemetry (`Agents/telemetry/`):** OpenTelemetry span exporter (`SqliteSpanExporter`) and `TelemetryPlugin` supporting both ADK 1.x (`call_llm`) and ADK 2.x (`invoke_agent`/`generate_content`/`execute_tool`) spans, with content capture disabled by default on Cloud Run (`TELEMETRY_CAPTURE_CONTENT=false`).
+- **Telemetry (`Agents/telemetry/`):** Dual-mode OpenTelemetry instrumentation covering both **Abstracts chat** (`Tools/chatbot.py`) and **GraphRAG chat** (`TelemetryPlugin`, supporting ADK 1.x and ADK 2.x spans). Exports traces/metrics/logs to local SQLite (`SqliteSpanExporter`) in local dev, or to **Cloud Trace**, **Cloud Monitoring**, and **Cloud Logging** on Cloud Run, with **Model Armor + Cloud DLP** redacting PHI/PII and blocking prompt injection / malicious URIs.
 
 ### 3. Semantic Search & CLI Tools (`Tools/`)
 - **Exact Vector Index (`Tools/semantic_index.py`):** Stores 768-dimensional unit-normalized `float32` abstract embeddings (`gemini-embedding-2`) in `Knowledge Base/NASA/index/abstracts.npz` (or loads from `INDEX_GCS_URI` on Cloud Run).
-- **Abstracts Chatbot (`Tools/chatbot.py`):** Uses `gemini-4-hydrogen` on Vertex AI (or a local OpenAI-compatible endpoint when `LOCAL_MODEL_URL` is set locally), persisting multi-turn history in `SessionStore` (SQLite).
+- **Abstracts Chatbot (`Tools/chatbot.py`):** Uses `gemini-4-hydrogen` on Vertex AI (or a local OpenAI-compatible endpoint when `LOCAL_MODEL_URL` is set locally), persisting multi-turn history via `VertexSessionStore` (`Tools/vertex_sessions.py`) when `AGENT_ENGINE_ID` is configured, or SQLite (`SessionStore`) locally.
 - **Data Ingestion & Scraping (`Tools/parsing.py`, `Tools/external_documents.py`, `Tools/ntrs.py`, `Tools/firestore_faqs.py`):** Extracts external related NTRS documents, downloads NTRS PDFs with exponential-backoff retries, and provides Firestore FAQ helpers.
 
 ---
@@ -61,10 +61,28 @@ This `cloud` branch adapts the Explorer for deployment on **Google Cloud Run** (
 - **FastAPI + Uvicorn Server (`Explorer UI/api.py`):** Replaces the local `ThreadingHTTPServer` (`127.0.0.1:8765`) with a FastAPI application served by Uvicorn on `0.0.0.0:${PORT:-8080}`, exposing `/healthz` alongside the chat, GraphRAG chat, session-deletion (`DELETE`), and static frontend routes (`/`).
 - **GCS-Backed Data & NumPy Index:** Instead of reading `Knowledge Base/NASA/json/documents.jsonl` and `abstracts.npz` from local disk, `data_loader.py` and `Tools/semantic_index.py` stream `documents.jsonl` and load `abstracts.npz` directly from `gs://nasa_projects/ntrs_documents/data/` via `DOCUMENTS_GCS_URI` and `INDEX_GCS_URI`.
 - **Read-Only Configuration (`READ_ONLY_SETTINGS=1`):** Environment variables replace the `.env` file. `GET /settings.json`, `POST /settings`, and `POST /local-models` return `403` (preventing config mutation and SSRF), and the UI hides the `⚙` Settings icon.
-- **Ephemeral & Isolated Chat Sessions:** Conversations are stored in `/tmp/chat_sessions.db` (`CHAT_DB_PATH`) and `/tmp/graphrag_sessions.db` (`GRAPHRAG_DB_PATH`), per-instance and non-persistent across restarts. In read-only/public mode, `GET /chat/sessions.json` and `GET /graphrag-chat/sessions.json` only return sessions matching the caller's `?ids=...` list from browser `localStorage`, preventing cross-user session leakage.
+- **Persistent, IAP User-Bound Chat Sessions (`Tools/vertex_sessions.py`):** On Cloud Run, `AGENT_ENGINE_ID` enables `VertexSessionStore` (backed by Google ADK's `VertexAiSessionService`) instead of ephemeral `/tmp/*.db` SQLite files. Both Abstracts and GraphRAG chat histories persist across container restarts with a 30-day default TTL (`SESSION_TTL="2592000s"`), tagged by `chat_type` and scoped to the authenticated IAP user (`X-Goog-Authenticated-User-Email` / `X-Goog-Authenticated-User-ID`). When `AGENT_ENGINE_ID` is unset (local mode), `default_session_store()` falls back to local SQLite (`SessionStore`).
 - **Public Endpoint Guardrails:** `POST /chat` and `POST /graphrag-chat` enforce `MAX_BODY_BYTES` (`2_000_000`), `MAX_CHAT_IDS` (`50_000`), and per-IP sliding-window rate limiting (`CHAT_RATE_LIMIT_PER_MIN`, default `20/min`).
 - **Theme Switcher:** Includes a `System` / `Light` / `Dark` icon switcher in the top toolbar (persisted in `localStorage`).
-- **Container & IaC Artifacts:** Adds [`Dockerfile`](Dockerfile) (non-root `appuser`), [`infra/terraform/`](infra/terraform/) (GCS remote state at `gs://nasa_projects/terraform`, `nasa` Artifact Registry repo, service account IAM for Vertex AI, GCS, Spanner, and Firestore, and Cloud Run v2 service), and [`deploy/`](deploy/) Cloud Build & deployment scripts.
+- **Container & IaC Artifacts:** Adds [`Dockerfile`](Dockerfile) (non-root `appuser`), [`infra/terraform/`](infra/terraform/) (GCS remote state at `gs://nasa_projects/terraform`, `nasa` Artifact Registry repo, service account IAM for Vertex AI, GCS, Spanner, Firestore, Cloud Trace, Cloud Monitoring, Cloud Logging, and Model Armor, plus Cloud Run v2 service), and [`deploy/`](deploy/) Cloud Build & deployment scripts.
+
+---
+
+## Cloud Observability & Defense-in-Depth (Model Armor + DLP)
+
+This `observability` branch adds full-stack GCP observability and AI security guardrails across both **Abstracts chat** and **GraphRAG chat**:
+
+1. **Cloud Trace (`Agents/telemetry/setup.py`, `Tools/chatbot.py`, `Agents/telemetry/plugin.py`):**
+   - When running on Cloud Run (`K_SERVICE` set and `TELEMETRY_ENABLED=true`), OpenTelemetry exports distributed trace spans to **Cloud Trace** (`CloudTraceSpanExporter`) with parent-child span context propagated cleanly across streaming generators.
+   - Captures end-to-end latency, `answer_ttft_ms`, `llm.ttft_ms`, token counts (input, output, reasoning, cached), tool calls, and sanitized conversation content (`TELEMETRY_CAPTURE_CONTENT=true`).
+2. **Cloud Logging (`Agents/telemetry/logging_handler.py`):**
+   - Emits structured JSON logs (`CloudRunJsonFormatter`) with `logging.googleapis.com/trace`, `logging.googleapis.com/spanId`, and `logging.googleapis.com/trace_sampled` so Cloud Run logs correlate directly with Cloud Trace spans.
+3. **Cloud Monitoring (`Agents/telemetry/cloud_metrics.py`, `infra/terraform/main.tf`):**
+   - Exports OpenTelemetry metrics (`spatial_medicine.chat.requests`, `duration_ms`, `answer_ttft_ms`, `llm.ttft_ms`, and `tokens`) to **Cloud Monitoring** (`workload.googleapis.com/spatial_medicine.chat.*`).
+   - Terraform provisions the **Spatial Medicine — Chatbot Observability (Abstracts & GraphRAG)** dashboard (`google_monitoring_dashboard.chatbot_observability`) comparing request rates, p50/p95 latency, TTFT, and token usage across both chat modes.
+4. **Defense-in-Depth with Model Armor & Cloud DLP (`Agents/telemetry/model_armor.py`, `infra/terraform/main.tf`):**
+   - **PHI/PII Detection & Redaction:** Terraform provisions Cloud DLP inspect (`spatial-medicine-explorer-phi-inspect`) and de-identify (`spatial-medicine-explorer-phi-redact`) templates covering `PERSON_NAME`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `US_SOCIAL_SECURITY_NUMBER`, `DATE_OF_BIRTH`, `MEDICAL_RECORD_NUMBER`, `STREET_ADDRESS`, and `IP_ADDRESS`. User prompts, retrieved abstracts/facts, and model responses are sanitized before reaching the LLM or being written to Cloud Trace / Cloud Logging.
+   - **Prompt Injection, Jailbreak & Malicious URI Blocking:** `google_model_armor_template.phi_redaction` enables `pi_and_jailbreak_filter_settings` (`MEDIUM_AND_ABOVE`) and `malicious_uri_filter_settings`. Matching inputs raise `PromptBlockedError` in `sanitize_user_text()` and return HTTP `400` from `/chat` and `/graphrag-chat` before any LLM call or trace/log write occurs.
 
 ---
 
@@ -155,7 +173,7 @@ Spatial Medicine/
 │   ├── pipeline.py              # Root ADK SequentialAgent & pipeline factory
 │   ├── sub_agents.py            # Router, refinement loop, synthesis & FAQ agents
 │   ├── tools.py / faqs_tools.py # Spanner Graph & Firestore vector search tools
-│   └── telemetry/               # OTel span exporter, metrics & ADK 1.x/2.x support
+│   └── telemetry/               # OTel Cloud Trace/Monitoring/Logging, SQLite exporter & Model Armor
 ├── Explorer UI/
 │   ├── api.py                   # FastAPI + Uvicorn entrypoint for Cloud Run
 │   ├── explorer.py              # ExplorerServer HTTP server & local CLI entrypoint
@@ -172,6 +190,7 @@ Spatial Medicine/
 │   ├── __init__.py              # Tools package marker
 │   ├── ntrs.py                  # Shared NTRS paths, URL cleaners & relation helpers
 │   ├── chatbot.py               # Multi-turn Abstracts RAG chatbot & SessionStore
+│   ├── vertex_sessions.py       # Persistent IAP user-bound Vertex AI Agent Engine session store
 │   ├── semantic_index.py        # Exact cosine-similarity search over abstract embeddings
 │   ├── parsing.py               # NTRS citation page scraper & PDF downloader
 │   ├── external_documents.py    # Extracts & classifies referenced external NTRS docs
