@@ -46,6 +46,9 @@ src = ["Agents", "Tools", "Explorer UI", "Tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.per-file-ignores]
+"Agents/**/*.py" = ["E402"]
+
 [tool.mypy]
 python_version = "3.12"
 mypy_path = [".", "Tools", "Explorer UI"]

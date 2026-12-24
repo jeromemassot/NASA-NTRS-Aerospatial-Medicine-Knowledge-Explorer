@@ -59,16 +59,17 @@ CLI:
     python -m agents.retrieval_engine
 """
 
+import asyncio
+
 from google.genai import types as genai_types
 
-from .sub_agents import synthesis_agent
 from .helpers import answer_text
 from .pipeline import build_pipeline
 from .routing import RETRIEVAL_PIPELINE_NAME
 from .streaming import drain_elements, drain_faqs
+from .sub_agents import synthesis_agent
 from .telemetry import init_telemetry, shutdown_telemetry
 
-import asyncio
 
 async def main() -> None:
     user_id = "cli_user"

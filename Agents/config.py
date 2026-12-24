@@ -21,8 +21,8 @@ Runtime configuration and session-state key aliases.
 All values are read from .env / environment variables at import time.
 """
 
-from pathlib import Path
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from google.genai import types

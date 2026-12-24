@@ -37,8 +37,7 @@ name ADK uses, so the telemetry dashboard shows it like any tool call.
 
 import inspect
 import uuid
-from collections.abc import Callable
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 
 from google.adk.agents import BaseAgent
 from google.adk.agents.invocation_context import InvocationContext

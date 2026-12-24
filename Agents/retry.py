@@ -51,7 +51,7 @@ import contextvars
 import logging
 import queue
 import re
-from typing import Callable, TypeVar
+from collections.abc import Callable
 
 from google.genai import types
 
@@ -62,14 +62,12 @@ from .config import (
     RETRY_MAX_DELAY_SECONDS,
 )
 
-_T = TypeVar("_T")
-
 _current_session_id: "contextvars.ContextVar[str | None]" = contextvars.ContextVar(
     "current_session_id", default=None
 )
 
 
-def run_with_session(session_id: str, fn: Callable[[], _T]) -> _T:
+def run_with_session[T](session_id: str, fn: Callable[[], T]) -> T:
     """
     Run `fn()` with `session_id` bound to the current-session contextvar.
 

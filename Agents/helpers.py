@@ -143,7 +143,8 @@ def add_to_staging(staging: dict, new_facts: list[dict], known_ids: set[str]) ->
     :return: The number of facts added to staging.
     This function checks each fact in new_facts against known_ids and the keys of staging.
     If a fact's unique ID is not in either, it is added to staging with its unique ID as the key.
-    This ensures that only truly new facts are staged for potential addition to session state and the database, preventing duplicates.
+    This ensures that only truly new facts are staged for potential addition to session state and the database,
+    preventing duplicates.
     """
     added = 0
     for f in new_facts:

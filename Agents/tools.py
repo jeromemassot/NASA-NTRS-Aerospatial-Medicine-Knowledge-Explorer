@@ -37,8 +37,8 @@ from google.adk.tools import ToolContext
 from google.cloud import spanner
 
 from .clients import _clients, embed
+from .config import AF, CS, EFI, GHF, SBF, TKD, TKF, Q
 
-from .config import AF, CS, EFI, GHF, Q, SBF, TKD, TKF
 """
 Reminder:
 Q   = "user_query"              # str
@@ -54,7 +54,6 @@ TKF = "top_k_facts"             # int
 from .helpers import add_to_staging, extract_graph_elements, fact_from_graph_row, fact_from_vector_row
 from .queries import GRAPH_HOP_SQL, VECTOR_SQL
 from .streaming import publish_elements
-
 
 INITIAL_TOP_K_DOCUMENTS = 5
 INITIAL_TOP_K_FACTS     = 10
