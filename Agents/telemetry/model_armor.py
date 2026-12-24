@@ -51,6 +51,27 @@ def _get_client() -> modelarmor_v1.ModelArmorClient:
         return _cached_client
 
 
+class PromptBlockedError(ValueError):
+    """Raised when Model Armor blocks a prompt due to prompt injection, jailbreak, or malicious URI."""
+
+
+def _check_safety_filters(result: Any) -> None:
+    if result is None or not getattr(result, "filter_results", None):
+        return
+    filters = result.filter_results
+    match_found = modelarmor_v1.FilterMatchState.MATCH_FOUND
+
+    pi = filters.get("pi_and_jailbreak")
+    pi_res = getattr(pi, "pi_and_jailbreak_filter_result", None) if pi else None
+    if pi_res is not None and getattr(pi_res, "match_state", None) == match_found:
+        raise PromptBlockedError("Your message was blocked by Model Armor (prompt injection or jailbreak detected).")
+
+    uri = filters.get("malicious_uris")
+    uri_res = getattr(uri, "malicious_uri_filter_result", None) if uri else None
+    if uri_res is not None and getattr(uri_res, "match_state", None) == match_found:
+        raise PromptBlockedError("Your message was blocked by Model Armor (malicious URI detected).")
+
+
 def _extract_redacted(result: Any, fallback: str) -> str:
     if result is None:
         return fallback
@@ -78,7 +99,10 @@ def sanitize_user_text(text: str) -> str:
             user_prompt_data=modelarmor_v1.DataItem(text=text),
         )
         res = _get_client().sanitize_user_prompt(request=req)
+        _check_safety_filters(res.sanitization_result)
         return _extract_redacted(res.sanitization_result, text)
+    except PromptBlockedError:
+        raise
     except Exception as exc:
         logger.warning("Model Armor prompt sanitization failed: %s", exc)
         return text
