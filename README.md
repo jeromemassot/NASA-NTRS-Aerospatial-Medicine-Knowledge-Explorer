@@ -31,6 +31,38 @@ A local knowledge base pipeline, semantic search engine, multi-agent GraphRAG sy
 
 ---
 
+## Local Architecture
+
+```mermaid
+flowchart LR
+    Browser["Local Browser (127.0.0.1:8765)"] --> Server["ExplorerServer (Explorer UI/explorer.py)"]
+
+    subgraph UI["Explorer Web UI & Local Storage"]
+        Server --> Table["Table & Detail Drawer"]
+        Server --> Abs["Abstracts RAG (Tools/chatbot.py)"]
+        Server --> GR["GraphRAG ADK (Explorer UI/graphrag_chat.py)"]
+        Server --> TelUI["Telemetry Cascade Dashboard"]
+        Server --> Settings["Settings Modal (.env & FORCE_GEMINI)"]
+    end
+
+    Abs --> Index["Local NumPy Index (abstracts.npz)"]
+    Abs --> ChatDB["SQLite (chat_sessions.db)"]
+    GR --> GraphDB["SQLite (graphrag_sessions.db)"]
+    GR --> Spanner["Cloud Spanner Graph"]
+    GR --> Firestore["Cloud Firestore (FAQs)"]
+
+    Abs --> ModelChoice{"FORCE_GEMINI or Local URL?"}
+    GR --> ModelChoice
+    ModelChoice -->|"Gemini"| Gemini["Vertex AI Gemini"]
+    ModelChoice -->|"Local LLM"| LocalLLM["LM Studio / OpenAI-Compatible Server"]
+
+    GR --> OTel["OpenTelemetry (SqliteSpanExporter + TelemetryPlugin)"]
+    OTel --> TelDB["SQLite WAL (Agents/telemetry.db)"]
+    TelDB --> TelUI
+```
+
+---
+
 ## Key Components
 
 ### 1. Standalone Explorer UI (`Explorer UI/explorer.py`, `Explorer UI/data_loader.py`, `Explorer UI/static/`)
@@ -105,8 +137,8 @@ The test suite in `Tests/` isolates file paths to temporary directories and mock
 
 ```powershell
 # Lint with ruff and type-check with mypy
-uv run ruff check Tools "Explorer UI" Tests
-uv run mypy Tools "Explorer UI"
+uv run ruff check Agents Tools "Explorer UI" Tests
+uv run mypy Agents Tools "Explorer UI"
 
 # Run unit and server tests without browser UI tests
 uv run pytest -m "not ui" --cov --cov-report=term-missing
