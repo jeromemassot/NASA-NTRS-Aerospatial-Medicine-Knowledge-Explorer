@@ -394,3 +394,104 @@ def test_model_armor_fails_closed_on_api_error(monkeypatch):
         model_armor.sanitize_model_text("Sensitive model output")
         == "[REDACTED: Model Armor sanitization unavailable]"
     )
+
+
+def test_telemetry_plugin_callbacks_and_stale_sweep(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from Agents.telemetry import attributes, model_armor, plugin
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer(__name__)
+
+    tp = plugin.TelemetryPlugin()
+    monkeypatch.setattr(model_armor, "is_enabled", lambda: True)
+    monkeypatch.setattr(plugin, "model_armor_enabled", lambda: True)
+    monkeypatch.setattr(plugin, "sanitize_user_text", lambda t: f"[CLEAN]{t}")
+
+    recorded_calls = []
+    monkeypatch.setattr(plugin, "record_llm_call", lambda **kw: recorded_calls.append(kw))
+
+    ctx = SimpleNamespace(agent_name="synthesis_agent")
+    req = SimpleNamespace(
+        contents=[SimpleNamespace(role="user", parts=[SimpleNamespace(text="Hello")])]
+    )
+    usage = SimpleNamespace(
+        prompt_token_count=10,
+        tool_use_prompt_token_count=2,
+        candidates_token_count=20,
+        thoughts_token_count=3,
+        cached_content_token_count=1,
+    )
+
+    async def _run():
+        with tracer.start_as_current_span("generate_content"):
+            await tp.before_model_callback(callback_context=ctx, llm_request=req)
+            assert req.contents[0].parts[0].text == "[CLEAN]Hello"
+            await tp.after_model_callback(
+                callback_context=ctx,
+                llm_response=SimpleNamespace(partial=True, usage_metadata=None),
+            )
+            await tp.after_model_callback(
+                callback_context=ctx,
+                llm_response=SimpleNamespace(partial=False, usage_metadata=usage, model_version="gemini-test"),
+            )
+        with tracer.start_as_current_span("generate_content_err"):
+            await tp.before_model_callback(callback_context=ctx, llm_request=req)
+            await tp.on_model_error_callback(
+                callback_context=ctx, llm_request=req, error=RuntimeError("boom")
+            )
+        await tp.on_tool_error_callback(
+            tool=SimpleNamespace(name="search_atomic_facts"),
+            tool_args={},
+            tool_context=ctx,
+            error=RuntimeError("tool boom"),
+        )
+
+    asyncio.run(_run())
+    spans = exporter.get_finished_spans()
+    ok_span = next(s for s in spans if s.name == "generate_content")
+    assert ok_span.attributes[attributes.LLM_INPUT_TOKENS] == 12
+    assert ok_span.attributes[attributes.LLM_OUTPUT_TOKENS] == 20
+    assert ok_span.attributes[attributes.LLM_CHUNKS] == 2
+    assert len(recorded_calls) == 1
+    assert recorded_calls[0]["agent"] == "synthesis_agent"
+    assert recorded_calls[0]["input_tokens"] == 12
+
+    tp._in_flight[999] = plugin._LlmCallTiming(start_ns=0)
+    tp._drop_stale(plugin.STALE_TIMING_NS + 1)
+    assert 999 not in tp._in_flight
+
+
+def test_graphrag_chat_ask_streams_events_and_errors(tmp_path, monkeypatch):
+    from Agents.telemetry import model_armor
+
+    import graphrag_chat
+
+    monkeypatch.setattr(model_armor, "sanitize_user_text", lambda t: t)
+    chat = graphrag_chat.GraphRAGChat(db_path=tmp_path / "gr.db")
+
+    async def fake_run_turn(sid, prompt_text, emit):
+        emit({"text": "Spaceflight causes bone loss."})
+        return "Spaceflight causes bone loss.", [{"id": "123", "title": "Paper", "kind": "document"}], []
+
+    monkeypatch.setattr(chat, "_run_turn", fake_run_turn)
+    events = list(chat.ask(None, "What happens to bones?"))
+    assert any(e.get("text") == "Spaceflight causes bone loss." for e in events)
+    assert any(e.get("sources") for e in events)
+    assert events[-1].get("session")
+
+    async def failing_run_turn(sid, prompt_text, emit):
+        raise RuntimeError("Spanner down")
+
+    monkeypatch.setattr(chat, "_run_turn", failing_run_turn)
+    import pytest
+
+    with pytest.raises(RuntimeError, match="Spanner down"):
+        list(chat.ask(None, "Fail please"))
