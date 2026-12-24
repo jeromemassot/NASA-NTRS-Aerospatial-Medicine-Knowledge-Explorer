@@ -65,13 +65,45 @@ def _read_only_settings() -> bool:
     return os.environ.get('READ_ONLY_SETTINGS', '').strip().lower() in ('1', 'true', 'yes')
 
 
+_iap_request: Any = None
+
+
+def _verify_iap_jwt(token: str, audience: str) -> dict[str, Any]:
+    """Verify an IAP-signed JWT against Google's IAP public keys and expected audience."""
+    global _iap_request
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    if _iap_request is None:
+        _iap_request = google_requests.Request()
+    claims = id_token.verify_token(
+        token,
+        _iap_request,
+        audience=audience,
+        certs_url='https://www.gstatic.com/iap/verify/public_key',
+    )
+    return dict(claims)
+
+
 def _current_user_id(request: Request) -> str:
     """Return the authenticated IAP user id, or 'local_user' when running locally."""
-    raw = (
-        request.headers.get('x-goog-authenticated-user-id')
-        or request.headers.get('x-goog-authenticated-user-email')
-        or ''
-    ).strip()
+    audience = os.environ.get('IAP_AUDIENCE', '').strip()
+    if audience:
+        iap_jwt = request.headers.get('x-goog-iap-jwt-assertion', '').strip()
+        if not iap_jwt:
+            raise HTTPException(status_code=401, detail='Missing IAP assertion')
+        try:
+            claims = _verify_iap_jwt(iap_jwt, audience)
+        except Exception as exc:
+            logger.warning('IAP JWT verification failed: %s', exc)
+            raise HTTPException(status_code=401, detail='Invalid IAP credentials') from exc
+        raw = str(claims.get('sub') or claims.get('email') or '').strip()
+    else:
+        raw = (
+            request.headers.get('x-goog-authenticated-user-id')
+            or request.headers.get('x-goog-authenticated-user-email')
+            or ''
+        ).strip()
     if ':' in raw:
         raw = raw.split(':', 1)[1]
     cleaned = re.sub(r'[^A-Za-z0-9_.@-]', '_', raw)[:128]

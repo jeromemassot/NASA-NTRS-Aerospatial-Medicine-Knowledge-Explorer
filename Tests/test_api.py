@@ -95,3 +95,31 @@ def test_public_session_isolation_and_chat_limits(collection, gemini, monkeypatc
 
         too_many = client.post('/chat', json={'question': 'Hi', 'ids': ['1'] * (api.MAX_CHAT_IDS + 1)})
         assert too_many.status_code == 400
+
+
+def test_iap_jwt_verification_when_audience_set(collection, monkeypatch):
+    records = explorer.load_data()[0]['records']
+    bot = chatbot.Chatbot({r['id']: r for r in records})
+    bot.store.add_turn('c' * 32, 'Q', 'A', [], title='Alice topic', user_id='alice_id')
+
+    monkeypatch.setenv('IAP_AUDIENCE', '/projects/123/global/backendServices/456')
+
+    def fake_verify(token: str, audience: str):
+        if token == 'valid-jwt' and audience == '/projects/123/global/backendServices/456':
+            return {'sub': 'accounts.google.com:alice_id', 'email': 'alice@example.com'}
+        raise ValueError('bad signature')
+
+    monkeypatch.setattr(api, '_verify_iap_jwt', fake_verify)
+
+    with make_client(chatbot=bot, record_count=len(records)) as client:
+        assert client.get('/chat/sessions.json').status_code == 401
+        assert client.get(
+            '/chat/sessions.json',
+            headers={'x-goog-iap-jwt-assertion': 'bad-jwt'},
+        ).status_code == 401
+        ok = client.get(
+            '/chat/sessions.json',
+            headers={'x-goog-iap-jwt-assertion': 'valid-jwt'},
+        )
+        assert ok.status_code == 200
+        assert [s['id'] for s in ok.json()] == ['c' * 32]
